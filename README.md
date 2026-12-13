@@ -44,10 +44,10 @@ There are also resources (your definitions, guardrails and playbooks, plus Gohvi
 
 ## Try it in two minutes (demo data, no credentials)
 
-Needs Python 3.10 or newer (macOS's built-in `python3` is 3.9: install a newer one, e.g. `brew install python`). Use that version's command below, e.g. `python3.11` or `python3.13`.
+Needs Python 3.10 or newer. macOS's built-in `python3` is 3.9: install a newer one (`brew install python`). The script picks `python3.13`, `python3.12`, `python3.11`, `python3.10` or `python3`, whichever is new enough. On Debian and Ubuntu the `venv` module is a separate package; the script installs it when `sudo` or root is available.
 
 ```bash
-python3.11 -m venv .venv && .venv/bin/pip install -e .
+bash scripts/bootstrap.sh
 .venv/bin/python scripts/make_demo.py
 ```
 

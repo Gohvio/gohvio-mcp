@@ -16,6 +16,31 @@ permissions:
   contents: read
 
 jobs:
+  # The README's setup command, on a runner whose Python has no venv module.
+  # setup-python is not used: that action already includes ensurepip, which hides
+  # the failure this job exists to catch.
+  clean-install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install from the README with no venv module
+        run: |
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          ver="$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
+          sudo apt-get update
+          sudo apt-get remove -y python3-venv "python${ver}-venv"
+          if python3 -m venv /tmp/venv-should-fail; then
+            echo "python3 -m venv still works after removing python${ver}-venv"
+            exit 1
+          fi
+          rm -rf /tmp/venv-should-fail
+          bash scripts/bootstrap.sh
+          .venv/bin/gohvio-lumi-mcp --help
+          .venv/bin/python scripts/make_demo.py
+          .venv/bin/python -c 'import gohvio_mcp, lumi, gohvio_connectors'
+
   checks:
     runs-on: ubuntu-latest
     steps:
