@@ -213,7 +213,7 @@ class LumiEngine:
                 if not r:
                     s = kn.suggest(term)
                     return self._base("get_data_dictionary", "no_data",
-                                      f'"{term}" is not defined by this business or the community defaults.',
+                                      f'"{term}" is not defined by this business or in Gohvio\'s standard definitions.',
                                       questions=[f'Did you mean "{s}"?' if s else
                                                  f'How does your business define "{term}"? Add it to definitions.yaml.'])
                 business = kn.business_entries(term)

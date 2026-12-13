@@ -51,7 +51,7 @@ def draft(wf: WorkflowInput, kn: Knowledge, connected: List[Dict[str, Any]]) -> 
             else:
                 fail("NOT_APPROVED", f'"{name}" is {unapproved.status}, so it is not approved.')
         elif r.layer != "business":
-            fail("COMMUNITY_DEFAULT", f'"{name}" only has a community default; the business has not defined it.')
+            fail("COMMUNITY_DEFAULT", f'"{name}" only has Gohvio\'s standard definition; the business has not defined it.')
         elif conflict := kn.term_conflict(name):
             fail("CONFLICT", conflict)
         else:

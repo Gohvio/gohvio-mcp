@@ -66,7 +66,9 @@ def build(home: Path, connector_factory: Optional[Callable[[str], Any]] = None) 
         # Text is the summary. The same payload is not copied into the text block:
         # structured content already carries the full result.
         # Questions are in the text too: a client that shows only text must still see what to answer.
-        text = result.summary + "".join(f"\nQuestion: {q}" for q in result.questions)
+        # Each line is flattened first, so no name or value inside it can start a line of its own.
+        flat = lambda s: " ".join(s.split())  # noqa: E731
+        text = flat(result.summary) + "".join(f"\nQuestion: {flat(q)}" for q in result.questions)
         return CallToolResult(content=[TextContent(type="text", text=text)],
                               structured_content=result.model_dump(mode="json"))
 

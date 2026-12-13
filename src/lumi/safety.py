@@ -18,7 +18,7 @@ SAFETY_RULES: List[str] = [
     "Every number comes from code over the source records. Missing data is reported as missing, never filled in.",
     "Where business rules conflict or are incomplete, ask the user instead of choosing silently.",
     "A proposal is not an action. Nothing is executed, scheduled or activated by this server.",
-    "Business-specific definitions take precedence over community defaults; these safety rules take "
+    "Business-specific definitions take precedence over Gohvio's standard definitions; these safety rules take "
     "precedence over both.",
 ]
 

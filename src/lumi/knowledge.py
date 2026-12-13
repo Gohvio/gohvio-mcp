@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from gohvio_core.dictionary import core as dict_core
 from gohvio_core.guardrails import department_playbooks as dp
@@ -98,6 +98,15 @@ class Term(_Strict):
     system_of_record: Optional[str] = Field(None, max_length=40)
     compute: Optional[Compute] = None
 
+    @field_validator("term")
+    @classmethod
+    def _plain_name(cls, v: str) -> str:
+        """A term name goes into Lumi's sentences as written, so it may not carry its own quotes,
+        line breaks, or other control or format characters."""
+        if '"' in v or any(unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") for ch in v):
+            raise ValueError("A term name cannot contain quotes or line breaks.")
+        return v
+
     @property
     def approved(self) -> bool:
         """Approved means active and approved_by is filled in. Status alone is not enough."""
@@ -116,10 +125,11 @@ def has_approver_value(value: str) -> bool:
 
 
 def show(value: str) -> str:
-    """A business-written value placed inside one of Lumi's sentences: line breaks and control
-    characters collapsed to spaces, quotes escaped, wrapped in double quotes. It cannot break out
+    """A business-written value placed inside one of Lumi's sentences. Whitespace, line breaks
+    included, is collapsed to single spaces; double quotes become single quotes so the value reads
+    cleanly; backslashes and any other control characters are escaped (json). It cannot break out
     of its quotes or start a new line. Structured fields keep the value exactly as written."""
-    return json.dumps(" ".join(value.split()), ensure_ascii=False)
+    return json.dumps(" ".join(value.replace('"', "'").split()), ensure_ascii=False)
 
 
 def approve_question(name: str, has_default: bool, proposed: bool = False, has_value: bool = False) -> str:
@@ -397,12 +407,14 @@ def _short(e: Exception, raw: Any = None, list_key: str = "", name_key: str = ""
         except (KeyError, IndexError, TypeError):
             label = None
         field = ".".join(str(x) for x in loc[2:]) or "entry"
-        where = f'"{label}"' if label else f"entry {loc[1] + 1}"
+        where = show(str(label)) if label else f"entry {loc[1] + 1}"
         where += f", field '{field}'"
     msg = {"extra_forbidden": "is not a recognised field (check the spelling)",
            "literal_error": f"must be one of: {err.get('ctx', {}).get('expected', '')}",
            "missing": "is required"}.get(err["type"], err["msg"])
-    return f"{where} {msg}."
+    if err["type"] == "value_error":  # our own validators: their message is already a sentence
+        msg = str(err.get("ctx", {}).get("error", msg))
+    return f"{where}: {msg.rstrip('.')}."
 
 
 def canonical_json(obj: Any) -> str:
