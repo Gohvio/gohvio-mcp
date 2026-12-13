@@ -16,14 +16,20 @@ permissions:
   contents: read
 
 jobs:
-  # The README's setup command, on a runner whose Python has no venv module.
-  # setup-python is not used: that action already includes ensurepip, which hides
-  # the failure this job exists to catch.
-  clean-install:
+  checks:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the secret scan reads every commit, not just the last
 
+      - name: Commit trailers (Owner, Objective, Expected-Output, Boundaries, Escalation)
+        if: github.event_name == 'pull_request'
+        run: scripts/check_commit_trailers.sh "${{ github.event.pull_request.base.sha }}"
+
+      # The README command, before setup-python. That action's Python already has
+      # ensurepip, which would hide a machine where python -m venv cannot run.
+      # This lives in the checks job because the branch ruleset requires that check.
       - name: Install from the README with no venv module
         run: |
           set -euo pipefail
@@ -40,17 +46,7 @@ jobs:
           .venv/bin/gohvio-lumi-mcp --help
           .venv/bin/python scripts/make_demo.py
           .venv/bin/python -c 'import gohvio_mcp, lumi, gohvio_connectors'
-
-  checks:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0   # the secret scan reads every commit, not just the last
-
-      - name: Commit trailers (Owner, Objective, Expected-Output, Boundaries, Escalation)
-        if: github.event_name == 'pull_request'
-        run: scripts/check_commit_trailers.sh "${{ github.event.pull_request.base.sha }}"
+          rm -rf .venv
 
       - name: Secret scan, full history (gitleaks 8.18.4)
         run: |
