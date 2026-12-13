@@ -1,0 +1,5 @@
+#!/bin/sh
+# Reject a commit whose message lacks the trailers in scripts/commit_trailers.py.
+# Enable once per clone: git config core.hooksPath .githooks
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+exec python3 "$ROOT/scripts/commit_trailers.py" --message-file "$1"

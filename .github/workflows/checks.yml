@@ -23,6 +23,10 @@ jobs:
         with:
           fetch-depth: 0   # the secret scan reads every commit, not just the last
 
+      - name: Commit trailers (Owner, Objective, Expected-Output, Boundaries, Escalation)
+        if: github.event_name == 'pull_request'
+        run: scripts/check_commit_trailers.sh "${{ github.event.pull_request.base.sha }}"
+
       - name: Secret scan, full history (gitleaks 8.18.4)
         run: |
           docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.18.4 \
