@@ -7,11 +7,12 @@
 - A tool call's text is the summary plus any questions, not a second copy of the structured result. Read the structured content for the full record.
 - `get_connected_sources` returns a `read_check` object per CRM (`status` ready, not_ready or unverified; `checked`; `reachable`; `detail`) instead of reporting a credential as connected.
 - Requires Python 3.10 to 3.14. pandas has no 3.15 wheels yet.
+- A term name cannot contain double quotes or line breaks; such a file is refused at load with the entry named. In that message the name's double quotes are shown as single quotes.
 
 **Changed:**
-- Core safety rules > approved business definitions > Gohvio defaults, enforced in code. `get_business_context` and `get_data_dictionary` list each conflict and the layer that won in `precedence_conflicts`; between two approved definitions nothing wins and Lumi asks.
-- A term the business marks `not_applicable` or `removed` gets no Gohvio default and nothing in `definitions_applied`.
-- A Gohvio default is used only for a term the business has not written at all, and Lumi says so ("Using Gohvio's standard definition of ..."). When the business has written a term but not approved it, `get_data_dictionary` and `get_business_context` return `needs_clarification`, apply nothing, list the entry under `not_applied` and show Gohvio's default under `community_default` for reference only.
+- Core safety rules > approved business definitions > Gohvio's standard definitions, enforced in code. `get_business_context` and `get_data_dictionary` list each conflict and the layer that won in `precedence_conflicts`; between two approved definitions nothing wins and Lumi asks.
+- A term the business marks `not_applicable` or `removed` gets no Gohvio standard definition and nothing in `definitions_applied`.
+- A Gohvio standard definition is used only for a term the business has not written at all, and Lumi says so ("Using Gohvio's standard definition of ..."). When the business has written a term but not approved it, `get_data_dictionary` and `get_business_context` return `needs_clarification`, apply nothing, list the entry under `not_applied` and show Gohvio's standard definition under `community_default` for reference only.
 - A one-term `get_data_dictionary` lookup no longer returns an unapproved definition as the definition to use. The result is `needs_clarification`, `terms` is empty, and the draft is under `not_applied` with `approved: false`.
 - Only `get_connected_sources` contacts the CRM, with a read-only ping. `draft_workflow` shows a configured CRM as unverified and points to that tool. A proxy or sign-in page answering instead of the API is reported as a source error.
 - Text in files or records that reads like an instruction is flagged and treated as data.
