@@ -44,7 +44,7 @@ There are also resources (your definitions, guardrails and playbooks, plus Gohvi
 
 ## Install and use it on your own data
 
-Lumi runs on your computer. Your CRM exports and credentials stay there: Gohvio never receives them. The answers Lumi gives go to the AI app you connect (see [Where your data goes](#where-your-data-goes)). It works with any AI app that can start a local MCP server (see step 5). It takes about 10 minutes.
+Lumi runs on your computer. Your CRM exports and credentials stay there: Gohvio never receives them. Lumi's results, including contact names and emails from your records, go to the AI app you connect and its model provider (see [Where your data goes](#where-your-data-goes)). It works with AI apps that can start a local MCP server (step 5). It takes about 10 minutes.
 
 ### 1. Get the code
 
@@ -59,7 +59,7 @@ No git? On this page click **Code → Download ZIP**, unzip it, and open a termi
 
 - **Mac:** `brew install python@3.14`. macOS's built-in `python3` is 3.9 (too old), and Homebrew's default `python` is now 3.15, which pandas does not support yet.
 - **Linux:** Python 3.10 to 3.14 from your package manager.
-- **Windows:** install WSL (Ubuntu) and follow the Linux steps inside it. Native Windows is not tested yet.
+- **Windows:** install WSL (Ubuntu), follow the Linux steps inside it, and use an AI app that runs inside WSL (Claude Code or Gemini CLI). Native Windows is not tested yet.
 
 ### 3. Install
 
@@ -83,20 +83,20 @@ This creates `~/lumi-home`, readable only by you:
   cp demo/home/business/definitions.yaml ~/lumi-home/business/definitions.yaml
   ```
 
-  Each definition counts only once `approved_by` is filled in. Lumi shows it exactly as you wrote it and does not judge it: you decide. If a term is not approved, Lumi asks you to approve it, or to delete your entry and use Gohvio's standard definition when there is one.
+  The example's approvals belong to the made-up demo company, so remove them straight away:
 
-Want to see it work before using your data? Run `.venv/bin/python scripts/make_demo.py` and use `demo/home` instead of `~/lumi-home` in step 5. The demo is made-up data with planted problems.
+  ```bash
+  sed -i.bak '/approved_by:/d' ~/lumi-home/business/definitions.yaml
+  ```
+
+  Then change each definition to match your business, and put `approved_by: <name>` back only once that person has approved your version. A definition counts only when `approved_by` is filled in. Lumi shows it exactly as you wrote it and does not judge it: you decide. If a term is not approved, Lumi asks you to approve it, or to delete your entry and use Gohvio's standard definition when there is one.
+- `business/guardrails.yaml` and `business/playbooks/`: optional rules and how-tos for your team. See `demo/home/business/` for examples.
+
+Want to see it work before using your data? Use `demo/home` instead of `~/lumi-home` in step 5. The demo is made-up data with planted problems.
 
 ### 5. Connect your AI app
 
-You need two absolute paths. Run these in the `lumi-mcp` folder:
-
-```bash
-echo "$PWD/.venv/bin/gohvio-lumi-mcp"
-echo ~/lumi-home
-```
-
-Use them in place of `/path/to/lumi-mcp/.venv/bin/gohvio-lumi-mcp` and `/path/to/lumi-home` below. Then fully quit and reopen the app.
+Replace `/path/to/lumi-mcp` with the full path of the folder you cloned (run `pwd` in it) and `/path/to/lumi-home` with the full path of your installation (for example `/Users/you/lumi-home`). Then fully quit and reopen the app.
 
 **Claude Code**
 
@@ -104,7 +104,7 @@ Use them in place of `/path/to/lumi-mcp/.venv/bin/gohvio-lumi-mcp` and `/path/to
 claude mcp add gohvio-lumi --scope user -- /path/to/lumi-mcp/.venv/bin/gohvio-lumi-mcp --home /path/to/lumi-home
 ```
 
-**Claude Desktop, Cursor, Gemini CLI** and most other apps use the same block, in a different file:
+**Claude Desktop, Cursor and Gemini CLI** use the same block, each in its own file:
 
 | App | File |
 |---|---|
@@ -125,7 +125,7 @@ claude mcp add gohvio-lumi --scope user -- /path/to/lumi-mcp/.venv/bin/gohvio-lu
 
 If the file already has an `mcpServers` section, add only the `"gohvio-lumi": {...}` entry inside it.
 
-**VS Code (GitHub Copilot agent mode):** in `.vscode/mcp.json` of your workspace the key is `servers`, and each entry has `"type": "stdio"`:
+**VS Code (GitHub Copilot agent mode):** run **MCP: Open User Configuration** from the command palette (not the project's `.vscode/mcp.json`, which often ends up in git). There the key is `servers`, and each entry has `"type": "stdio"`:
 
 ```json
 { "servers": { "gohvio-lumi": { "type": "stdio",
@@ -151,22 +151,24 @@ Files are enough to start. To read the CRM itself, turn it on in `~/lumi-home/so
 
 - **HubSpot:** a private app with only `crm.objects.companies.read`, `crm.objects.contacts.read`, `crm.objects.deals.read`, `crm.objects.owners.read`.
 - **Salesforce:** an integration user whose permission set grants **Read** only on Account, Contact and Opportunity. Salesforce OAuth has no read-only scope, so this must be set in Salesforce.
-- **Where the credential lives:** an environment variable that your AI app passes to Lumi (`"env": {"GOHVIO_HUBSPOT_TOKEN": "..."}` in the block above, which stores it in that app's config file), or your OS keychain, set `credential: {keyring: hubspot}` in `sources.yaml` and, on a Mac:
+- **Store the credential in your OS keychain (recommended).** Set `credential: {keyring: hubspot}` (or `salesforce`) in `sources.yaml`, then run this in the `lumi-mcp` folder. It asks for the token, so the token is not saved in your shell history, and running it again replaces the token:
 
   ```bash
-  security add-generic-password -s "gohvio-lumi-mcp:mycompany" -a hubspot -w
+  .venv/bin/keyring set "gohvio-lumi-mcp:mycompany" hubspot
   ```
 
-  (`mycompany` is the `--id` from step 4. The command asks for the token, so it is not saved in your shell history.)
-- Ask *"Using gohvio-lumi, which sources are connected?"* A CRM shows as ready only after a read-only check succeeds.
-- **Agencies running several businesses on one machine:** one installation per business (`--home` and `--id`), each with its own credential.
+  `mycompany` is the `--id` from step 4. If Lumi then says "No credential found", check the name, or allow access if your OS asked.
+- **No keychain (some Linux setups):** leave `credential: {env: GOHVIO_HUBSPOT_TOKEN}` and add `"env": {"GOHVIO_HUBSPOT_TOKEN": "..."}` to the app's block in step 5. That stores the token as plain text in the app's config file, so make the file private (`chmod 600 <file>`), and never put a token in a file inside a project folder or one you commit or sync.
+- **Your AI app can read what you can.** Lumi sends your credentials only to HubSpot or Salesforce. An AI app that can run commands or read files on your computer could read the keychain, these files and `data/`, and what it reads goes to its model provider. Don't approve commands that read your keychain or these files.
+- Ask *"Using gohvio-lumi, which sources are connected?"* A CRM shows as ready only after a test read succeeds. Lumi can't tell whether the token could also write, so use a read-only one.
+- **Agencies running several businesses on one machine:** one installation per business (`--home` and `--id`), each with its own credential, and ideally its own OS user (see [SECURITY.md](SECURITY.md)).
 - **Any other CRM or ERP:** export a CSV or XLSX into `data/`, or let your AI app read the system through its own MCP server and pass the records in (`{"system": "records", "label": "netsuite", ...}`).
 
 ### If something doesn't work
 
 | What you see | What to do |
 |---|---|
-| `python3.15 is too new` | `brew install python@3.14`, then run step 3 again |
+| `... is too new: pandas has no wheels for it yet` | Install Python 3.14 (step 2), then run step 3 again |
 | The app doesn't list gohvio-lumi | Check both paths are absolute and the JSON is valid, then fully quit and reopen the app |
 | "hubspot is not connected" | Name your exported files instead, or connect the CRM as above |
 | "... is not approved yet" | Fill in `approved_by` for that definition in `business/definitions.yaml`, or delete it to use Gohvio's standard definition |
@@ -193,7 +195,7 @@ Where your rules conflict or are incomplete, Lumi asks rather than choosing. `ge
 ## Status
 
 v0.2. Read and propose only.
-- **Tested with:** Claude Code (Mac), a local qwen3 8B model through Ollama, the MCP Python SDK client and the MCP Inspector CLI.
+- **Tested with:** Claude Code (Mac), by following this README from a fresh clone; the MCP Python SDK client and the MCP Inspector CLI (`.claude/skills/verify-lumi-mcp`).
 - **Not yet verified:** Claude Desktop, Cursor, VS Code, Gemini CLI, native Windows, and live HubSpot/Salesforce accounts. Connector tests use recorded responses. If you try one, tell us in an issue.
 
 ## Licence
