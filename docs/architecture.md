@@ -1,4 +1,4 @@
-# Architecture, v0.1
+# Architecture
 
 ## 1. Current architecture inventory (what was reused)
 

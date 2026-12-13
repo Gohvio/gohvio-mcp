@@ -17,7 +17,7 @@ def _load():
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module
-    except Exception as e:  # no network and no cached encoding
+    except (OSError, ValueError) as e:  # no network and no cached encoding (requests errors are OSError)
         pytest.skip(f"tiktoken encoding unavailable offline ({type(e).__name__})")
 
 

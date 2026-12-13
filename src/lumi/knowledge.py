@@ -104,11 +104,15 @@ class Term(_Strict):
 
 
 # Words that, anywhere in approved_by, mean it does not name anyone yet
-# ("Pending approval", "To be decided", "<name>", "Approver", "not approved yet").
+# ("Pending approval", "To be decided", "<name>", "not approved yet").
 _APPROVER_PLACEHOLDER_WORDS = re.compile(
-    r"\b(pending|tbd|tba|tbc|approv(e|ed|er|ers|al)|unapproved|decided|unknown|none|nobody|todo|"
-    r"placeholder|name|null|nil|awaiting|xxx+|someone|anyone)\b")
-_APPROVER_PLACEHOLDERS = {"no", "to do", "not yet", "t b d", "t b a", "t b c", "n a"}
+    r"\b(pending|tbd|tba|tbc|unapproved|decided|unknown|nobody|todo|placeholder|name|awaiting|xxx+|someone|anyone)\b")
+# Placeholders only as the whole value: "Nil Patel" and "Tony Na" are real names.
+_APPROVER_PLACEHOLDERS = {"no", "to do", "not", "not yet", "yet", "none", "none yet", "nil", "null", "na",
+                          "t b d", "t b a", "t b c", "n a"}
+# Approval words are context, not a name: "Jane Doe (approved 3 Dec)" names Jane Doe, while
+# "Approved" or "approved by" alone names nobody. They are removed before the name is checked.
+_APPROVAL_WORDS = re.compile(r"\b(approv(e|ed|er|ers|al|als))\b")
 # Cyrillic and Greek letters that look like Latin ones, so "ТBD" (Cyrillic Т) is still TBD.
 _CONFUSABLES = str.maketrans("АВЕКМНОРСТУХаеорсухіІјЈѕЅԁԛԝΑΒΕΖΗΙΚΜΝΟΡΤΥΧαεικνορτυχ",
                              "ABEKMHOPCTYXaeopcyxiIjJsSdqwABEZHIKMNOPTYXaeiknoptux")
@@ -127,9 +131,13 @@ def is_named_approver(value: str) -> bool:
     if not isinstance(value, str) or looks_like_instruction(value):
         return False
     v = _approver_text(value)
+    if _APPROVER_PLACEHOLDER_WORDS.search(v):
+        return False
+    v = " ".join(_APPROVAL_WORDS.sub(" ", v).split())
+    v = v[3:] if v.startswith("by ") else "" if v == "by" else v
     if sum(ch.isalpha() for ch in v) < 2 or v in _APPROVER_PLACEHOLDERS:
         return False
-    return not _APPROVER_PLACEHOLDER_WORDS.search(v) and v.replace(" ", "") not in {"na", "tbd", "tba", "tbc"}
+    return v.replace(" ", "") not in {"na", "tbd", "tba", "tbc"}
 
 
 def equals_question(name: str) -> str:

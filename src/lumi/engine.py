@@ -316,7 +316,12 @@ class LumiEngine:
                 raise ConnectorError("INVALID_INPUT", f"Pass one or two sources (got {len(sources)}).",
                                      "Reconcile two sources at a time; run again for a third.")
             r = kn.term(term)
-            if (r is None or r.layer != "business") and kn.business_entries(term):
+            if (r is None or r.layer != "business") and (biz := kn.business_entries(term)):
+                if all(b.status == "proposed" for b in biz):
+                    return self._base("reconcile_metrics", "needs_clarification",
+                                      f'"{term}" is proposed in this business; nothing was calculated.',
+                                      questions=[f'Set "{term}" to active and name its approver in approved_by '
+                                                 "to calculate it."])
                 return self._base("reconcile_metrics", "needs_clarification",
                                   f'"{term}" has no approved definition in this business; nothing was calculated.',
                                   questions=[f'Name the approver of "{term}" in approved_by to calculate it.'])
@@ -327,6 +332,14 @@ class LumiEngine:
                                   questions=[f'Did you mean "{s}"?' if s else f'How does your business define "{term}"? '
                                              "Add it, with a compute block, to definitions.yaml."])
             t = r.term
+            if t.status in DECLINED:  # the business said this term does not apply: nothing to ask
+                return self._base("reconcile_metrics", "needs_clarification",
+                                  f'"{t.term}" is marked {t.status} by this business; nothing was calculated.')
+            if t.status == "proposed":
+                return self._base("reconcile_metrics", "needs_clarification",
+                                  f'"{t.term}" is proposed in this business; nothing was calculated.',
+                                  questions=[f'Set "{t.term}" to active and name its approver in approved_by '
+                                             "to calculate it."])
             conflict = kn.term_conflict(t.term)
             if conflict or not t.approved or t.compute is None:
                 why = "has conflicting definitions" if conflict else \

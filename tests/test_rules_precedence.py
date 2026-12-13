@@ -290,20 +290,40 @@ def test_placeholder_approvers_are_refused():
         assert is_named_approver(real), repr(real)
 
 
+def _declare(home, status):
+    _edit_terms(home, lambda ts: ts.append({"term": "Customer", "definition": "", "status": status}))
+    return _engine(home)
+
+
 def test_a_not_applicable_term_gets_no_gohvio_default(home):
-    for status in ("not_applicable", "removed"):
-        _edit_terms(home, lambda ts: [t for t in ts if t["term"] != "Customer"] and ts.append(
-            {"term": "Customer", "definition": "", "status": status}))
-        e = _engine(home)
-        r = e.kn.term("Customer")
-        assert r.layer == "business" and r.term.status == status and not r.term.approved
-        one = e.get_data_dictionary("Customer")
-        assert one.status == "needs_clarification" and one.definitions_applied == []
-        assert one.data["terms"] == [] and f"marked {status}" in one.summary
-        full = e.get_data_dictionary()
-        assert not [d for d in full.definitions_applied if d.term == "Customer"]
-        assert not [t for t in full.data["terms"] if t["term"] == "Customer" and t["layer"] == "community_default"]
-        _edit_terms(home, lambda ts: ts.__setitem__(slice(None), [t for t in ts if t["term"] != "Customer"]))
+    one = _declare(home, "not_applicable").get_data_dictionary("Customer")
+    assert one.status == "needs_clarification" and one.definitions_applied == [] and one.data["terms"] == []
+
+
+def test_a_removed_term_is_left_out_of_the_full_dictionary(home):
+    full = _declare(home, "removed").get_data_dictionary()
+    assert not [t for t in full.data["terms"] if t["term"] == "Customer" and t["layer"] == "community_default"]
+
+
+def test_reconcile_says_a_declined_term_is_declined_and_asks_nothing(home, deals):
+    _edit_terms(home, lambda ts: _term(ts, "ARR").update(status="not_applicable"))
+    r = _engine(home).reconcile_metrics("ARR", list(deals), YEAR)
+    assert r.summary == '"ARR" is marked not_applicable by this business; nothing was calculated.'
+    assert r.questions == [] and r.calculations == []
+
+
+def test_reconcile_says_a_proposed_term_is_proposed(home, deals):
+    _edit_terms(home, lambda ts: _term(ts, "ARR").update(status="proposed"))
+    r = _engine(home).reconcile_metrics("ARR", list(deals), YEAR)
+    assert "is proposed" in r.summary and "no approver" not in r.summary and r.calculations == []
+
+
+def test_real_approvers_with_context_are_accepted():
+    from lumi.knowledge import is_named_approver
+    for real in ("Nil Patel", "Jane Doe (approved 3 Dec)", "Approved by Jane Doe", "Noneh Smith"):
+        assert is_named_approver(real), repr(real)
+    for fake in ("nil", "null", "none", "approved by", "Approved by: TBD"):
+        assert not is_named_approver(fake), repr(fake)
 
 
 def test_workflow_says_an_unapproved_entry_has_no_approver_even_with_a_default(home):

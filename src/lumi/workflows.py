@@ -69,7 +69,7 @@ def draft(wf: WorkflowInput, kn: Knowledge, connected: List[Dict[str, Any]]) -> 
                                             "to check read access before relying on this workflow."))
             elif chk.get("status") != "ready":
                 fail("NOT_CONNECTED", f"{s.system} is not connected ({chk.get('status', 'unverified')}): "
-                                      f"{chk.get('detail') or 'no read check has succeeded'}.")
+                                      f"{(chk.get('detail') or 'no read check has succeeded').rstrip('.')}.")
         if s.system == "records":
             fail("RECORDS_SOURCE", "A recurring workflow cannot depend on records pasted in once; "
                                    "use a connected system or a file location.")
