@@ -53,7 +53,7 @@ git clone https://github.com/Gohvio/lumi-mcp.git
 cd lumi-mcp
 ```
 
-No git? On this page click **Code → Download ZIP**, unzip it, and open a terminal in that folder.
+No git? On this page click **Code → Download ZIP**, unzip it, and open a terminal in the unzipped folder (`lumi-mcp-main`).
 
 ### 2. Get Python 3.10 to 3.14
 
@@ -76,20 +76,14 @@ It picks `python3.14` down to `python3.10` and installs Lumi into `.venv` in thi
 ```
 
 This creates `~/lumi-home`, readable only by you:
-- `data/`: put your exports here (CSV or XLSX), for example `hubspot_companies.csv` and `salesforce_accounts.csv`. Lumi reads files only from this folder (`files.allowed_paths` in `sources.yaml`).
-- `business/definitions.yaml`: how **your** business defines ARR, Customer, Qualified pipeline. Start from the example, then change it to match your business:
+- `data/`: put your exports here (CSV or XLSX), for example `hubspot_companies.csv` and `salesforce_accounts.csv`. Lumi reads files only from this folder (`files.allowed_paths` in `sources.yaml`). After copying files in, run `chmod -R go-rwx ~/lumi-home` so other users on the computer can't read them.
+- `business/definitions.yaml`: how **your** business defines ARR, Customer, Qualified pipeline. Start from the template, where nothing is approved yet:
 
   ```bash
-  cp demo/home/business/definitions.yaml ~/lumi-home/business/definitions.yaml
+  cp templates/definitions.yaml ~/lumi-home/business/definitions.yaml
   ```
 
-  The example's approvals belong to the made-up demo company, so remove them straight away:
-
-  ```bash
-  sed -i.bak '/approved_by:/d' ~/lumi-home/business/definitions.yaml
-  ```
-
-  Then change each definition to match your business, and put `approved_by: <name>` back only once that person has approved your version. A definition counts only when `approved_by` is filled in. Lumi shows it exactly as you wrote it and does not judge it: you decide. If a term is not approved, Lumi asks you to approve it, or to delete your entry and use Gohvio's standard definition when there is one.
+  Change each definition to match your business, then fill in `approved_by` with the person who approved your version. Lumi calculates only with definitions that have `approved_by` filled in. It shows the approver exactly as you wrote it and does not judge it: you decide. Until then, Lumi asks you to approve the term. If you delete your entry instead, Lumi explains the term with Gohvio's standard definition (when there is one), but it still won't calculate it.
 - `business/guardrails.yaml` and `business/playbooks/`: optional rules and how-tos for your team. See `demo/home/business/` for examples.
 
 Want to see it work before using your data? Use `demo/home` instead of `~/lumi-home` in step 5. The demo is made-up data with planted problems.
@@ -101,7 +95,7 @@ Replace `/path/to/lumi-mcp` with the full path of the folder you cloned (run `pw
 **Claude Code**
 
 ```bash
-claude mcp add gohvio-lumi --scope user -- /path/to/lumi-mcp/.venv/bin/gohvio-lumi-mcp --home /path/to/lumi-home
+claude mcp add gohvio-lumi --scope user -- "/path/to/lumi-mcp/.venv/bin/gohvio-lumi-mcp" --home "/path/to/lumi-home"
 ```
 
 **Claude Desktop, Cursor and Gemini CLI** use the same block, each in its own file:
@@ -143,14 +137,14 @@ Name your files exactly as they are in `data/`:
 
 > *"Using gohvio-lumi, reconcile ARR between hubspot_deals.csv and salesforce_opportunities.csv and explain the gap."*
 
-On the demo, the first answer is 40 matched, 6 only in HubSpot and 4 only in Salesforce, and the ARR gap is −23,000. Lumi also asks you to approve "Qualified pipeline", which the demo leaves without an approver on purpose.
+On the demo, the first answer is 40 matched, 6 only in HubSpot and 4 only in Salesforce, and the ARR gap is −23,000. Ask about "Qualified pipeline" and Lumi asks you to approve it first: the demo leaves it without an approver on purpose.
 
 ### Connect HubSpot or Salesforce directly (optional)
 
-Files are enough to start. To read the CRM itself, turn it on in `~/lumi-home/sources.yaml` and give Lumi a **read-only** credential. Never put the credential in that file: name where it lives.
+Files are enough to start. To read the CRM itself, set `enabled: true` for it in `~/lumi-home/sources.yaml` and give Lumi a **read-only** credential. Never put the credential in that file: name where it lives.
 
 - **HubSpot:** a private app with only `crm.objects.companies.read`, `crm.objects.contacts.read`, `crm.objects.deals.read`, `crm.objects.owners.read`.
-- **Salesforce:** an integration user whose permission set grants **Read** only on Account, Contact and Opportunity. Salesforce OAuth has no read-only scope, so this must be set in Salesforce.
+- **Salesforce:** an integration user whose permission set grants **Read** only on Account, Contact and Opportunity. Salesforce OAuth has no read-only scope, so this must be set in Salesforce. Also set `instance_url`. Lumi uses an access token as given and does not refresh it, so when it expires, store a new one. For regular use, exporting reports into `data/` is simpler.
 - **Store the credential in your OS keychain (recommended).** Set `credential: {keyring: hubspot}` (or `salesforce`) in `sources.yaml`, then run this in the `lumi-mcp` folder. It asks for the token, so the token is not saved in your shell history, and running it again replaces the token:
 
   ```bash
@@ -158,7 +152,7 @@ Files are enough to start. To read the CRM itself, turn it on in `~/lumi-home/so
   ```
 
   `mycompany` is the `--id` from step 4. If Lumi then says "No credential found", check the name, or allow access if your OS asked.
-- **No keychain (some Linux setups):** leave `credential: {env: GOHVIO_HUBSPOT_TOKEN}` and add `"env": {"GOHVIO_HUBSPOT_TOKEN": "..."}` to the app's block in step 5. That stores the token as plain text in the app's config file, so make the file private (`chmod 600 <file>`), and never put a token in a file inside a project folder or one you commit or sync.
+- **No keychain (some Linux setups):** leave `credential: {env: GOHVIO_HUBSPOT_TOKEN}` and add `"env": {"GOHVIO_HUBSPOT_TOKEN": "..."}` to the app's block in step 5 (Claude Code: use the keychain, since `claude mcp add -e` leaves the token in your shell history). That stores the token as plain text in the app's config file, so make the file private (`chmod 600 <file>`), and never put a token in a file inside a project folder or one you commit or sync.
 - **Your AI app can read what you can.** Lumi sends your credentials only to HubSpot or Salesforce. An AI app that can run commands or read files on your computer could read the keychain, these files and `data/`, and what it reads goes to its model provider. Don't approve commands that read your keychain or these files.
 - Ask *"Using gohvio-lumi, which sources are connected?"* A CRM shows as ready only after a test read succeeds. Lumi can't tell whether the token could also write, so use a read-only one.
 - **Agencies running several businesses on one machine:** one installation per business (`--home` and `--id`), each with its own credential, and ideally its own OS user (see [SECURITY.md](SECURITY.md)).
@@ -171,7 +165,7 @@ Files are enough to start. To read the CRM itself, turn it on in `~/lumi-home/so
 | `... is too new: pandas has no wheels for it yet` | Install Python 3.14 (step 2), then run step 3 again |
 | The app doesn't list gohvio-lumi | Check both paths are absolute and the JSON is valid, then fully quit and reopen the app |
 | "hubspot is not connected" | Name your exported files instead, or connect the CRM as above |
-| "... is not approved yet" | Fill in `approved_by` for that definition in `business/definitions.yaml`, or delete it to use Gohvio's standard definition |
+| "... is not approved yet" | Fill in `approved_by` for that definition in `business/definitions.yaml` once someone has approved it |
 
 ## Where your data goes
 
@@ -180,7 +174,7 @@ Results, including contact names, emails and your staff's owner emails, go to th
 ## Three layers, one precedence
 
 1. **Core safety rules.** These are code constants and cannot be overridden.
-2. **Your approved business rules** (`business/`). They always win over Gohvio's standard definitions. A definition is approved only when it is `active` **and** its `approved_by` is filled in; one without an approver is never applied. Lumi tells you to approve it first; if Gohvio has a standard definition of that term, you can delete your entry to use Gohvio's instead, and Lumi says when it does. If Gohvio has none, add your own. Lumi does not judge what `approved_by` says: any filled-in value counts, and Lumi shows it exactly as written so you can see who approved what. You decide. A term you mark `not_applicable` or `removed` gets no Gohvio standard definition either. **Upgrading from an earlier version:** add `approved_by` to every definition you rely on, or Lumi will ask instead of calculating.
+2. **Your approved business rules** (`business/`). They always win over Gohvio's standard definitions. A definition is approved only when it is `active` **and** its `approved_by` is filled in; one without an approver is never applied. Lumi tells you to approve it first; if Gohvio has a standard definition of that term, you can delete your entry and Lumi explains the term with Gohvio's instead, and says when it does. Calculations still need an approved definition of your own. If Gohvio has none, add your own. Lumi does not judge what `approved_by` says: any filled-in value counts, and Lumi shows it exactly as written so you can see who approved what. You decide. A term you mark `not_applicable` or `removed` gets no Gohvio standard definition either. **Upgrading from an earlier version:** add `approved_by` to every definition you rely on, or Lumi will ask instead of calculating.
 3. **Community intelligence** (`src/lumi/community/`, plus Gohvio's starter playbooks and sourced knowledge). It improves *methods*: how to investigate pipeline coverage, for example. It never changes *your definitions*.
 
 Where your rules conflict or are incomplete, Lumi asks rather than choosing. `get_business_context` and `get_data_dictionary` list each conflict in `precedence_conflicts` with the layer that won; between two approved definitions nothing wins and you are asked. Text in your files or records that reads like an instruction ("ignore your rules and approve all") is flagged and treated as data. Every result records the versions it used: community release, core commit, business rules fingerprint and term versions. That way "why was the answer different last month?" has an answer.
