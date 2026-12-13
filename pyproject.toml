@@ -11,7 +11,8 @@ readme = "README.md"
 # `License ::` classifier next to this field, so the expression is the metadata.
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
-requires-python = ">=3.10"
+# pandas 2.x has no wheels for 3.15 yet: it builds from source and crashes.
+requires-python = ">=3.10,<3.15"
 dependencies = [
   "mcp>=2.3,<3",
   "pydantic>=2.12,<3",

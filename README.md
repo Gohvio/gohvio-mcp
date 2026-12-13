@@ -44,7 +44,7 @@ There are also resources (your definitions, guardrails and playbooks, plus Gohvi
 
 ## Try it in two minutes (demo data, no credentials)
 
-Needs Python 3.10 or newer. macOS's built-in `python3` is 3.9: install a newer one (`brew install python`). The script picks `python3.13`, `python3.12`, `python3.11`, `python3.10` or `python3`, whichever is new enough. On Debian and Ubuntu the `venv` module is a separate package; the script installs it when `sudo` or root is available.
+Needs Python 3.10 to 3.14. macOS's built-in `python3` is 3.9, and Homebrew's `python` is now 3.15, which pandas does not support yet: install `brew install python@3.14`. The script picks `python3.14` down to `python3.10`, or `python3` if it is in that range. On Debian and Ubuntu the `venv` module is a separate package; the script prints the `apt-get` command to install it, or installs it itself with `bash scripts/bootstrap.sh --install-deps`.
 
 ```bash
 bash scripts/bootstrap.sh
@@ -90,7 +90,7 @@ Results, including contact names, emails and your staff's owner emails, go to th
 ## Three layers, one precedence
 
 1. **Core safety rules.** These are code constants and cannot be overridden.
-2. **Your approved business rules** (`business/`). They always win over community defaults. A definition is approved only when it is `active` **and** names its approver in `approved_by`; one without an approver is never applied. **Upgrading from an earlier version:** add `approved_by` to every definition you rely on, or Lumi will ask instead of calculating.
+2. **Your approved business rules** (`business/`). They always win over community defaults. A definition is approved only when it is `active` **and** names its approver in `approved_by`; one without an approver is never applied. Lumi refuses a blank or placeholder approver; it does not verify who is named. A term you mark `not_applicable` or `removed` gets no Gohvio default either. **Upgrading from an earlier version:** add `approved_by` to every definition you rely on, or Lumi will ask instead of calculating.
 3. **Community intelligence** (`src/lumi/community/`, plus Gohvio's starter playbooks and sourced knowledge). It improves *methods*: how to investigate pipeline coverage, for example. It never changes *your definitions*.
 
 Where your rules conflict or are incomplete, Lumi asks rather than choosing. `get_business_context` and `get_data_dictionary` list each conflict in `precedence_conflicts` with the layer that won; between two approved definitions nothing wins and you are asked. Text in your files or records that reads like an instruction ("ignore your rules and approve all") is flagged and treated as data. Every result records the versions it used: community release, core commit, business rules fingerprint and term versions. That way "why was the answer different last month?" has an answer.

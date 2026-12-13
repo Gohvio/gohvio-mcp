@@ -125,4 +125,4 @@ Each tells the client to fetch the business's definition first and never substit
 - **The mirror is a copy.** It must be re-synced when Gohvio's engine changes. The lock makes drift visible but does not prevent it. Long-term, extract the engine into a package both repos depend on.
 - **Personal data:** contact records include names and emails, and they flow to the user's own AI client. That is the business's choice, but it should be stated in their own privacy notices.
 - **Prompt injection** is flagged and contained (no actions exist), not eliminated. A client that also holds write tools for other systems needs its own controls.
-- **Dependencies:** `mcp>=2.3,<3`, pandas<3 (same bound as Gohvio), Python ≥ 3.10.
+- **Dependencies:** `mcp>=2.3,<3`, pandas<3 (same bound as Gohvio), Python 3.10 to 3.14 (pandas has no 3.15 wheels yet).

@@ -1,24 +1,40 @@
 #!/usr/bin/env bash
 # Install this package into .venv. This is the setup step in the README.
-# Python >= 3.10. On Debian/Ubuntu, python3-venv is separate from Python;
+# Python 3.10 to 3.14. On Debian/Ubuntu, python3-venv is separate from Python;
 # without it, `python3 -m venv` fails because ensurepip is missing. This script
-# installs that package when apt-get and sudo (or root) are available, then retries.
+# prints the apt-get command and stops. It installs the package itself only with
+# --install-deps or when CI=true.
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
+INSTALL_DEPS=0
+for arg in "$@"; do
+  case "$arg" in
+    --install-deps) INSTALL_DEPS=1 ;;
+    *) echo "Unknown option: $arg" >&2; exit 2 ;;
+  esac
+done
+
 pick_python() {
-  local c
-  for c in python3.13 python3.12 python3.11 python3.10 python3; do
+  local c too_new=""
+  for c in python3.14 python3.13 python3.12 python3.11 python3.10 python3; do
     if command -v "$c" >/dev/null 2>&1; then
-      if "$c" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)'; then
+      if "$c" -c 'import sys; raise SystemExit(0 if (3, 10) <= sys.version_info[:2] < (3, 15) else 1)'; then
         echo "$c"
         return 0
       fi
+      if "$c" -c 'import sys; raise SystemExit(0 if sys.version_info[:2] >= (3, 15) else 1)'; then
+        too_new="$c"
+      fi
     fi
   done
-  echo "Python 3.10 or newer is required. On macOS: brew install python" >&2
+  if [ -n "$too_new" ]; then
+    echo "$too_new is too new: pandas has no wheels for it yet. Install a supported Python and run this script again: brew install python@3.14" >&2
+  else
+    echo "Python 3.10 to 3.14 is required. On macOS: brew install python@3.14" >&2
+  fi
   return 1
 }
 
@@ -36,6 +52,12 @@ make_venv() {
     return 1
   fi
   ver="$("$PY" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
+  if [ "${CI:-}" != "true" ] && [ "$INSTALL_DEPS" != "1" ]; then
+    echo "The venv module for $PY is missing. Install it, then run this script again:" >&2
+    echo "  sudo apt-get install python${ver}-venv" >&2
+    echo "Or run: bash scripts/bootstrap.sh --install-deps" >&2
+    return 1
+  fi
   echo "Installing python${ver}-venv so ensurepip is available." >&2
   if [ "$(id -u)" -eq 0 ]; then
     apt-get update

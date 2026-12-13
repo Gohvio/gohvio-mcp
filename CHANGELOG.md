@@ -1,19 +1,21 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (not yet tagged)
 
+**Breaking:**
+- A definition is approved only when it is `active` and `approved_by` names someone. Before upgrading, add `approved_by` to every definition in `business/definitions.yaml` that you rely on; otherwise Lumi asks instead of calculating it. Lumi refuses a blank or placeholder approver ("TBD", "Pending approval", "To be decided", "<name>", "N / A", lookalike letters); it does not verify who is named.
+- A tool call's text is the summary plus any questions, not a second copy of the structured result. Read the structured content for the full record.
+- `get_connected_sources` returns a `read_check` object per CRM (`status` ready, not_ready or unverified; `checked`; `reachable`; `detail`) instead of reporting a credential as connected.
+- Requires Python 3.10 to 3.14. pandas has no 3.15 wheels yet.
+
+**Changed:**
+- Core safety rules > approved business definitions > Gohvio defaults, enforced in code. `get_business_context` and `get_data_dictionary` list each conflict and the layer that won in `precedence_conflicts`; between two approved definitions nothing wins and Lumi asks.
+- A term the business marks `not_applicable` or `removed` gets no Gohvio default and nothing in `definitions_applied`.
 - A one-term `get_data_dictionary` lookup no longer returns an unapproved definition as the definition to use. The result is `needs_clarification`, `terms` is empty, and the draft is under `not_applied` with `approved: false`.
-- `get_connected_sources` calls the CRM with a read-only ping before saying a connection is ready. With no credential it says the source is unverified and that the CRM was not contacted.
-- `scripts/bootstrap.sh` is the install step. It finds Python 3.10 or newer and, on Debian or Ubuntu, installs the `venv` package when `ensurepip` is missing. The build requires setuptools 77 or newer so the SPDX licence field installs.
-- The tool list no longer repeats the full Result schema on every tool, and a tool call's text is the summary rather than a second copy of the structured result. `scripts/measure_tokens.py` records the token cost and fails if it jumps.
-
-## 0.2.0 (4 Dec 2026)
-
-**Breaking:** a definition is approved only when it is `active` and `approved_by` names someone. Before upgrading, add `approved_by` to every definition in `business/definitions.yaml` that you rely on; otherwise Lumi asks instead of calculating it.
-
-- Core safety rules > approved business definitions > Gohvio defaults, enforced in code.
-- `get_business_context` and `get_data_dictionary` list each conflict and the layer that won in `precedence_conflicts`; between two approved definitions nothing wins and Lumi asks.
+- Only `get_connected_sources` contacts the CRM, with a read-only ping. `draft_workflow` shows a configured CRM as unverified and points to that tool. A proxy or sign-in page answering instead of the API is reported as a source error.
 - Text in files or records that reads like an instruction is flagged and treated as data.
+- `scripts/bootstrap.sh` is the install step. It picks Python 3.14 down to 3.10. On Debian or Ubuntu, when `ensurepip` is missing, it prints the `apt-get` command; it installs the package itself only with `--install-deps` or in CI. The build requires setuptools 77 or newer so the SPDX licence field installs.
+- The tool list no longer repeats the full Result schema on every tool. `scripts/measure_tokens.py` records the token cost and fails if it jumps.
 
 ## 0.1.0
 

@@ -26,7 +26,7 @@ PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
 INSTRUCTIONS = (
     "Gohvio Lumi gives you this business's own definitions, guardrails and Gohvio's shared methods, and "
     "deterministic checks over its CRM and file data. Rules: " + " ".join(SAFETY_RULES)
-    + " Each tool's text is the summary. The structured result is the full record: status, tool, summary, "
+    + " Each tool's text is the summary and any questions. The structured result is the full record: status, tool, summary, "
     "sources, definitions_applied, findings (id, kind, field, key, values, cause, records, money), "
     "calculations, root_causes, questions, data and error. An unapproved definition is not a definition to use."
 )
@@ -65,7 +65,9 @@ def build(home: Path, connector_factory: Optional[Callable[[str], Any]] = None) 
     def publish(result: Result) -> CallToolResult:
         # Text is the summary. The same payload is not copied into the text block:
         # structured content already carries the full result.
-        return CallToolResult(content=[TextContent(type="text", text=result.summary)],
+        # Questions are in the text too: a client that shows only text must still see what to answer.
+        text = result.summary + "".join(f"\nQuestion: {q}" for q in result.questions)
+        return CallToolResult(content=[TextContent(type="text", text=text)],
                               structured_content=result.model_dump(mode="json"))
 
     async def run(fn: Callable[[], Result]) -> CallToolResult:
@@ -86,7 +88,7 @@ def build(home: Path, connector_factory: Optional[Callable[[str], Any]] = None) 
         so and leaves it out of `terms`. Community defaults appear only where the business has none, labelled."""
         return await run(lambda: engine.get_data_dictionary(term))
 
-    @mcp.tool(annotations=READ_ONLY)
+    @mcp.tool(annotations=READ_ONLY_EXTERNAL)  # pings the CRM with a read-only request
     async def get_connected_sources() -> PublishedResult:
         """Which business systems this installation can read (HubSpot, Salesforce, files, records you pass in).
         A CRM is ready only after a read-only check succeeds. A credential's presence is reported, never its value.

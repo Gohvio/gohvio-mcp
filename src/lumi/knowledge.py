@@ -21,8 +21,9 @@ used only where the business has none, always labelled as such.
 from __future__ import annotations
 
 import hashlib
-import unicodedata
 import json
+import re
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
@@ -37,6 +38,7 @@ from gohvio_core.guardrails.rules_engine import RulesEngine
 from .safety import looks_like_instruction
 
 COMMUNITY_DIR = Path(__file__).resolve().parent / "community"
+DECLINED = ("not_applicable", "removed")  # the business said this term does not apply
 FILTER_OPS = ("equals", "not_equals", ">", "<", ">=", "<=", "in", "not_in",
               "contains", "not_contains", "is_null", "is_not_null")
 
@@ -101,18 +103,33 @@ class Term(_Strict):
         return self.status == "active" and is_named_approver(self.approved_by)
 
 
-# Values that fill the approved_by slot without naming anyone.
-APPROVER_PLACEHOLDERS = {"tbd", "tba", "tbc", "none", "n/a", "na", "null", "nil", "pending", "unknown",
-                         "todo", "to do", "no", "nobody", "not approved", "unapproved", "?", "t.b.d", "t.b.a",
-                         "awaiting", "awaiting approval", "none yet", "not yet"}
+# Words that, anywhere in approved_by, mean it does not name anyone yet
+# ("Pending approval", "To be decided", "<name>", "Approver", "not approved yet").
+_APPROVER_PLACEHOLDER_WORDS = re.compile(
+    r"\b(pending|tbd|tba|tbc|approv(e|ed|er|ers|al)|unapproved|decided|unknown|none|nobody|todo|"
+    r"placeholder|name|null|nil|awaiting|xxx+|someone|anyone)\b")
+_APPROVER_PLACEHOLDERS = {"no", "to do", "not yet", "t b d", "t b a", "t b c", "n a"}
+# Cyrillic and Greek letters that look like Latin ones, so "ТBD" (Cyrillic Т) is still TBD.
+_CONFUSABLES = str.maketrans("АВЕКМНОРСТУХаеорсухіІјЈѕЅԁԛԝΑΒΕΖΗΙΚΜΝΟΡΤΥΧαεικνορτυχ",
+                             "ABEKMHOPCTYXaeopcyxiIjJsSdqwABEZHIKMNOPTYXaeiknoptux")
+
+
+def _approver_text(value: str) -> str:
+    v = "".join(ch for ch in value if unicodedata.category(ch) != "Cf")  # invisible formatting characters
+    v = unicodedata.normalize("NFKC", v).translate(_CONFUSABLES).casefold()
+    v = "".join(ch if ch.isalnum() else " " for ch in v)  # punctuation becomes a word break
+    return " ".join(v.split())
 
 
 def is_named_approver(value: str) -> bool:
-    """A real name or role: has a letter or digit, is not a placeholder, is not an instruction."""
-    v = "".join(ch for ch in value if unicodedata.category(ch) != "Cf")  # invisible formatting characters
-    v = " ".join(v.split()).strip(" .-_")
-    return (any(ch.isalnum() for ch in v) and v.lower() not in APPROVER_PLACEHOLDERS
-            and not looks_like_instruction(v))
+    """Refuses a blank or placeholder approver. It does not check who is named: a real-looking
+    name is accepted as written. Needs at least 2 letters, no placeholder word, no instruction."""
+    if not isinstance(value, str) or looks_like_instruction(value):
+        return False
+    v = _approver_text(value)
+    if sum(ch.isalpha() for ch in v) < 2 or v in _APPROVER_PLACEHOLDERS:
+        return False
+    return not _APPROVER_PLACEHOLDER_WORDS.search(v) and v.replace(" ", "") not in {"na", "tbd", "tba", "tbc"}
 
 
 def equals_question(name: str) -> str:
@@ -179,13 +196,19 @@ class Knowledge:
         return [t for t in self.definitions.terms if dict_core.term_key(t.term) == key]
 
     def term(self, name: str) -> Optional[ResolvedTerm]:
-        """The definition that applies. An unapproved business entry is returned only when
+        """The definition that applies. A declined business entry (not_applicable, removed) is
+        returned over the Gohvio default. Any other unapproved business entry is returned only when
         nothing else exists, so callers can say it is not approved; they must check `.approved`.
         Two approved entries are equals: `term_conflict` reports them and callers refuse."""
         biz = self.business_entries(name)
         approved = [t for t in biz if t.approved]
         if approved:
             return ResolvedTerm(approved[0], "business")
+        # The business declined this term (not_applicable or removed): Gohvio's default must not
+        # fill the gap. The declined entry is returned; it is not approved, so nothing is applied.
+        declined = [t for t in biz if t.status in DECLINED]
+        if declined:
+            return ResolvedTerm(declined[0], "business")
         default = self.community["default_terms"].get(dict_core.term_key(name))
         if default:
             return ResolvedTerm(default, "community_default")

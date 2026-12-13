@@ -271,3 +271,51 @@ def test_server_version_matches_the_package():
     from lumi.engine import VERSION
     toml = (Path(__file__).resolve().parent.parent / "pyproject.toml").read_text()
     assert VERSION == re.search(r'^version = "([^"]+)"', toml, re.M).group(1) == "0.2.0"
+
+
+# ---- review round on #4: placeholders, declined terms, wording ----
+
+PLACEHOLDER_APPROVERS = ["not approved yet", "Pending approval", "To be decided", "N / A", "<name>", "Approver",
+                         "TBD!", "\u0422BD", "tbd.", "T\u200bBD", "none yet.", "Unapproved", "Approved", "approval",
+                         "placeholder", "TODO", "unknown", "nobody", "TBA", "tbc", "n/a", "na", "-", "0", "x",
+                         "Name", "approvers", "decided later"]
+
+
+def test_placeholder_approvers_are_refused():
+    from lumi.knowledge import is_named_approver
+    for fake in PLACEHOLDER_APPROVERS:
+        assert not is_named_approver(fake), repr(fake)
+        assert not Term(term="X", approved_by=fake).approved, repr(fake)
+    for real in ("Jane Doe", "CFO", "Head of RevOps", "J. Smith", "Nadia Nash", "Tony Na", "Anna"):
+        assert is_named_approver(real), repr(real)
+
+
+def test_a_not_applicable_term_gets_no_gohvio_default(home):
+    for status in ("not_applicable", "removed"):
+        _edit_terms(home, lambda ts: [t for t in ts if t["term"] != "Customer"] and ts.append(
+            {"term": "Customer", "definition": "", "status": status}))
+        e = _engine(home)
+        r = e.kn.term("Customer")
+        assert r.layer == "business" and r.term.status == status and not r.term.approved
+        one = e.get_data_dictionary("Customer")
+        assert one.status == "needs_clarification" and one.definitions_applied == []
+        assert one.data["terms"] == [] and f"marked {status}" in one.summary
+        full = e.get_data_dictionary()
+        assert not [d for d in full.definitions_applied if d.term == "Customer"]
+        assert not [t for t in full.data["terms"] if t["term"] == "Customer" and t["layer"] == "community_default"]
+        _edit_terms(home, lambda ts: ts.__setitem__(slice(None), [t for t in ts if t["term"] != "Customer"]))
+
+
+def test_workflow_says_an_unapproved_entry_has_no_approver_even_with_a_default(home):
+    _edit_terms(home, lambda ts: ts.append({"term": "Customer", "definition": "Anyone who signed up"}))
+    r = _engine(home).draft_workflow(WorkflowInput(name="Weekly check", objective="Find gaps weekly", kind="metric_reconciliation",
+                                                   terms=["Customer"], sources=[SourceRef(system="file", object="account", path="x.csv")]))
+    assert any('"Customer" has no approver' in q for q in r.questions)
+    assert not any("only has a community default" in q for q in r.questions)
+
+
+def test_business_context_counts_approved_definitions(engine):
+    r = engine.get_business_context()
+    n = len(engine.kn.definitions.terms)
+    m = sum(t.approved for t in engine.kn.definitions.terms)
+    assert f"{n} business definition(s), {m} approved" in r.summary

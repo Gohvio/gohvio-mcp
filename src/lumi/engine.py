@@ -1,4 +1,4 @@
-"""Lumi runtime (layer 3): the eight v0.1 operations, independent of any MCP SDK
+"""Lumi runtime (layer 3): the eight operations, independent of any MCP SDK
 or AI client. Every operation returns a `Result`, writes one audit line and
 never writes to a source system.
 """
@@ -16,7 +16,7 @@ from . import audit, discrepancies as disc, metrics, workflows
 from .contracts import (Action, Approval, Certainty, DefinitionApplied, ErrorInfo, Finding, Period, Result,
                         RootCause, SourceRef, SourceUsed, Versions, WorkflowInput)
 from .instance import Instance, InstanceError
-from .knowledge import Knowledge, KnowledgeError, Term, load as load_knowledge, _community
+from .knowledge import DECLINED, Knowledge, KnowledgeError, Term, load as load_knowledge, _community
 from .safety import NOTHING_CHANGED, SAFETY_RULES, clip, scan_untrusted
 
 VERSION = "0.2.0"
@@ -168,7 +168,7 @@ class LumiEngine:
                 "starter_playbooks": sorted(kn.community["playbooks"]),
             }
             return self._base("get_business_context", "ok" if (terms or rules or not topic) else "no_data",
-                              f"{len(terms)} business definition(s) and {len(rules)} guardrail(s)"
+                              f"{len(terms)} business definition(s), {sum(t.approved for t in terms)} approved, and {len(rules)} guardrail(s)"
                               + (f" about '{topic}'" if topic else "") + (f"; {len(q)} open question(s)." if q else "."),
                               definitions_applied=self._applied([t.term for t in terms]), data=data, questions=q)
         return self._run("get_business_context", {"topic": topic}, go)
@@ -214,12 +214,15 @@ class LumiEngine:
                                       questions=kn.term_questions(term))
                 # An unapproved business entry is not a definition to use, even when nothing else exists.
                 if r.layer == "business" and not r.term.approved:
+                    declined = r.term.status in DECLINED
                     return self._base(
                         "get_data_dictionary", "needs_clarification",
-                        f'"{r.term.term}" is not approved, so it is not returned as a definition to use.',
+                        (f'"{r.term.term}" is marked {r.term.status} by this business, so no definition applies '
+                         "and the Gohvio default is not used." if declined else
+                         f'"{r.term.term}" is not approved, so it is not returned as a definition to use.'),
                         definitions_applied=[],
                         data={"terms": [], "not_applied": not_applied, "precedence_conflicts": conflicts},
-                        questions=kn.term_questions(term) or [
+                        questions=[] if declined else kn.term_questions(term) or [
                             f'Name an approver for "{term}" in approved_by before using it.'])
                 entries = [self._dictionary_row(r.term, r.layer)]
                 if r.layer == "community_default":
@@ -234,7 +237,7 @@ class LumiEngine:
                                   data={"terms": entries, "not_applied": not_applied,
                                         "precedence_conflicts": conflicts},
                                   questions=kn.term_questions(term))
-            biz = {dict_core.term_key(t.term) for t in kn.definitions.terms if t.approved}
+            biz = {dict_core.term_key(t.term) for t in kn.definitions.terms if t.approved or t.status in DECLINED}
             entries = [self._dictionary_row(t, "business") for t in kn.definitions.terms]
             entries += [self._dictionary_row(t, "community_default")
                         for k, t in sorted(kn.community["default_terms"].items()) if k not in biz]
@@ -251,13 +254,13 @@ class LumiEngine:
     # ---------- 3. connected sources ----------
     def get_connected_sources(self) -> Result:
         def go() -> Result:
-            c = self.inst.connected()
+            c = self.inst.connected(check=True)
             bits = []
             failed = False
             for x in c:
                 if x["system"] not in ("hubspot", "salesforce"):
                     continue
-                chk = x["read_check"]
+                chk = dict(x["read_check"], detail=x["read_check"]["detail"].rstrip("."))
                 if chk["status"] == "ready":
                     bits.append(f"{x['system']}: ready ({chk['detail']})")
                 elif chk["status"] == "not_ready":
@@ -532,5 +535,5 @@ class LumiEngine:
                               findings=checks, questions=[c.title for c in checks],
                               definitions_applied=self._applied(list(wf.terms)), data={"workflow": spec.model_dump()},
                               approval=Approval(required=True, note="Draft only; activation needs human approval and "
-                                                                    "is not possible in v0.1. " + NOTHING_CHANGED))
+                                                                    "is not possible in this server. " + NOTHING_CHANGED))
         return self._run("draft_workflow", {"workflow": wf.model_dump()}, go)
