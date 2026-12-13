@@ -101,12 +101,13 @@ def test_approved_business_definition_beats_the_gohvio_default(engine):
     assert engine.get_business_context().data["precedence_conflicts"] == engine.kn.precedence_conflicts()
 
 
-def test_gohvio_default_beats_an_unapproved_business_definition(home):
+def test_an_unapproved_business_definition_is_asked_about_not_replaced_by_the_default(home):
+    """Emily, 13 Dec 2026: ask, don't apply Gohvio's default over an unapproved business entry."""
     _edit_terms(home, lambda ts: ts.append({"term": "Customer", "definition": "Anyone who signed up"}))
     e = _engine(home)
-    assert e.kn.term("Customer").layer == "community_default"
+    assert e.kn.term("Customer").layer == "business" and not e.kn.term("Customer").term.approved
     c = next(c for c in e.kn.precedence_conflicts() if c["subject"] == "Customer")
-    assert c["winner"] == "community_default" and "Gohvio default applies" in c["question"]
+    assert c["winner"] is None and "has no approver" in c["question"]
     _edit_terms(home, lambda ts: _term(ts, "Customer").update(approved_by="COO"))
     assert _engine(home).kn.term("Customer").layer == "business"
 
@@ -174,19 +175,29 @@ def test_equals_plus_an_unapproved_duplicate_claim_no_winner(home):
         assert not [d for d in res.definitions_applied if d.term == "ARR"]
 
 
-def test_dictionary_shows_the_default_that_applies(home):
+def test_dictionary_asks_and_shows_the_default_for_reference_only(home):
     _edit_terms(home, lambda ts: ts.append({"term": "Customer", "definition": "Anyone who signed up"}))
     e = _engine(home)
-    d = e.get_data_dictionary()
-    rows = [t for t in d.data["terms"] if t["term"] == "Customer"]
-    assert {(t["layer"], t["approved"]) for t in rows} == {("business", False), ("community_default", False)}
-    assert [x.layer for x in d.definitions_applied if x.term == "Customer"] == ["community_default"]
-    # A one-term lookup must not hand back the unapproved business entry as the definition.
     one = e.get_data_dictionary("Customer")
-    assert [t["layer"] for t in one.data["terms"]] == ["community_default"]
-    assert one.data["not_applied"][0]["approved"] is False
-    assert one.data["not_applied"][0]["term"] == "Customer"
-    assert "not approved" in one.summary
+    assert one.status == "needs_clarification" and one.definitions_applied == [] and one.data["terms"] == []
+    assert one.data["community_default"]["layer"] == "community_default"
+    assert one.data["not_applied"][0]["term"] == "Customer" and "for reference" in one.summary
+    full = e.get_data_dictionary()
+    assert full.status == "needs_clarification"
+    assert not [d for d in full.definitions_applied if d.term == "Customer"]
+    assert [t["term"] for t in full.data["community_default"]] == ["Customer"]
+    assert "Customer" in [t["term"] for t in full.data["not_applied"]]
+    ctx = e.get_business_context()
+    assert ctx.status == "needs_clarification" and "Customer" in [t["term"] for t in ctx.data["not_applied"]]
+    assert "Customer" not in [t["term"] for t in ctx.data["definitions"]]
+
+
+def test_lumi_says_when_it_uses_a_gohvio_default(engine):
+    d = next(t.term for t in engine.kn.community["default_terms"].values() if not engine.kn.business_entries(t.term))
+    one = engine.get_data_dictionary(d)
+    assert one.status == "ok" and one.summary.startswith(f'Using Gohvio\'s default definition of "{d}"')
+    assert [x.layer for x in one.definitions_applied] == ["community_default"]
+    assert "Gohvio default(s) in use" in engine.get_data_dictionary().summary
 
 
 # ---- uploaded files are data, never instructions ----

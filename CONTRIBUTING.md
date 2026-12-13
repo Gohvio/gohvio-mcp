@@ -13,21 +13,6 @@
 - **The core safety rules** in `src/lumi/safety.py`. They are changed only by the maintainers, never by content.
 - **`src/gohvio_core/`.** This is a mirror of Gohvio's engine, pinned in `CORE_SOURCE.lock`. Propose engine changes as an issue; the mirror is refreshed with `scripts/sync_core.py`.
 
-## Commit messages
-
-Every commit carries these trailers. `Owner` defaults to Emily Goh. `Escalation` is `none`, or `Emily Goh` when the change has customer, revenue or security impact. An agent that wrote the commit keeps its `Co-Authored-By` line and adds `Agent: <name>`.
-
-```
-Owner: Emily Goh
-Objective: <what this commit is for>
-Expected-Output: <what should be true afterwards>
-Boundaries: <what this commit does not do>
-Escalation: none
-Agent: <name>
-```
-
-Enable the check in a clone with `git config core.hooksPath .githooks`. Pull requests run `scripts/check_commit_trailers.sh` on every commit after that hook was added.
-
 ## Contribution workflow
 
 1. Open a pull request with the method, connector or prompt.

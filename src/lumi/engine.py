@@ -161,17 +161,27 @@ class LumiEngine:
                                "Gohvio defaults: community methods and starter playbooks"],
                 "precedence_conflicts": kn.precedence_conflicts(),
                 "safety_rules": SAFETY_RULES,
-                "definitions": [self._dictionary_row(t, "business") for t in terms],
+                "definitions": [self._dictionary_row(t, "business") for t in terms if t.approved],
+                "not_applied": [self._dictionary_row(t, "business") for t in terms if not t.approved],
                 "guardrails": [r.model_dump(exclude_none=True) for r in rules],
                 "business_playbooks": sorted(kn.playbooks),
                 "community_methods": methods,
                 "starter_playbooks": sorted(kn.community["playbooks"]),
             }
-            return self._base("get_business_context", "ok" if (terms or rules or not topic) else "no_data",
+            waiting = any(self._waits_over_default(t) for t in terms)
+            return self._base("get_business_context",
+                              "needs_clarification" if waiting else "ok" if (terms or rules or not topic) else "no_data",
                               f"{len(terms)} business definition(s), {sum(t.approved for t in terms)} approved, and {len(rules)} guardrail(s)"
                               + (f" about '{topic}'" if topic else "") + (f"; {len(q)} open question(s)." if q else "."),
                               definitions_applied=self._applied([t.term for t in terms]), data=data, questions=q)
         return self._run("get_business_context", {"topic": topic}, go)
+
+    def _waits_over_default(self, t: Term) -> bool:
+        """An unapproved business entry where a Gohvio default exists: Lumi asks instead of using
+        the default (Emily, 13 Dec 2026)."""
+        key = dict_core.term_key(t.term)
+        return (not t.approved and t.status not in DECLINED and key in self.kn.community["default_terms"]
+                and not any(x.approved for x in self.kn.business_entries(t.term)))
 
     @staticmethod
     def _dictionary_row(term: Term, layer: str) -> Dict[str, Any]:
@@ -219,17 +229,20 @@ class LumiEngine:
                         "get_data_dictionary", "needs_clarification",
                         (f'"{r.term.term}" is marked {r.term.status} by this business, so no definition applies '
                          "and the Gohvio default is not used." if declined else
-                         f'"{r.term.term}" is not approved, so it is not returned as a definition to use.'),
+                         f'"{r.term.term}" is not approved, so it is not returned as a definition to use.'
+                         + (" Gohvio's default is shown under community_default for reference; it is not applied."
+                            if kn.community["default_terms"].get(dict_core.term_key(term)) else "")),
                         definitions_applied=[],
-                        data={"terms": [], "not_applied": not_applied, "precedence_conflicts": conflicts},
+                        data={"terms": [], "not_applied": not_applied, "precedence_conflicts": conflicts,
+                              **({"community_default": self._dictionary_row(d, "community_default")}
+                                 if not declined and (d := kn.community["default_terms"].get(dict_core.term_key(term)))
+                                 else {})},
                         questions=[] if declined else kn.term_questions(term) or [
                             f'Name an approver for "{term}" in approved_by before using it.'])
                 entries = [self._dictionary_row(r.term, r.layer)]
                 if r.layer == "community_default":
-                    summary = (f'"{r.term.term}" has no approved business definition. '
-                               "The Gohvio default is shown, labelled community_default.")
-                    if not_applied:
-                        summary += " The business entry is not approved and is not a definition to use."
+                    summary = (f'Using Gohvio\'s default definition of "{r.term.term}": your business has not '
+                               "defined it. Add it to definitions.yaml to use your own.")
                 else:
                     summary = f'1 approved definition: "{r.term.term}".'
                 return self._base("get_data_dictionary", "ok", summary,
@@ -237,17 +250,24 @@ class LumiEngine:
                                   data={"terms": entries, "not_applied": not_applied,
                                         "precedence_conflicts": conflicts},
                                   questions=kn.term_questions(term))
-            biz = {dict_core.term_key(t.term) for t in kn.definitions.terms if t.approved or t.status in DECLINED}
-            entries = [self._dictionary_row(t, "business") for t in kn.definitions.terms]
-            entries += [self._dictionary_row(t, "community_default")
-                        for k, t in sorted(kn.community["default_terms"].items()) if k not in biz]
-            unapproved = sum(1 for e in entries if e["layer"] == "business" and not e["approved"])
-            summary = f"{len(entries)} term(s)."
-            if unapproved:
-                summary += f" {unapproved} business term(s) are not approved and are not definitions to use."
-            return self._base("get_data_dictionary", "ok", summary,
-                              definitions_applied=self._applied([e["term"] for e in entries]),
-                              data={"terms": entries, "precedence_conflicts": conflicts},
+            written = {dict_core.term_key(t.term) for t in kn.definitions.terms}
+            entries = [self._dictionary_row(t, "business") for t in kn.definitions.terms if t.approved]
+            not_applied = [self._dictionary_row(t, "business") for t in kn.definitions.terms if not t.approved]
+            defaults = [self._dictionary_row(t, "community_default")
+                        for k, t in sorted(kn.community["default_terms"].items()) if k not in written]
+            # Shown for reference only: the business wrote these terms but has not approved them.
+            waits = {dict_core.term_key(t.term) for t in kn.definitions.terms if self._waits_over_default(t)}
+            reference = [self._dictionary_row(t, "community_default")
+                         for k, t in sorted(kn.community["default_terms"].items()) if k in waits]
+            waiting = [t for t in kn.definitions.terms if self._waits_over_default(t)]
+            summary = (f"{len(entries)} approved business term(s); {len(defaults)} Gohvio default(s) in use for "
+                       "terms your business has not defined.")
+            if not_applied:
+                summary += f" {len(not_applied)} business term(s) are not approved and are not applied."
+            return self._base("get_data_dictionary", "needs_clarification" if waiting else "ok", summary,
+                              definitions_applied=self._applied([e["term"] for e in entries + defaults]),
+                              data={"terms": entries + defaults, "not_applied": not_applied,
+                                    "community_default": reference, "precedence_conflicts": conflicts},
                               questions=kn.conflicts())
         return self._run("get_data_dictionary", {"term": term}, go)
 

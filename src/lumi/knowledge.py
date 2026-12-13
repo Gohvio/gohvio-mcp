@@ -8,6 +8,8 @@ Layer 2 · Business: the installing business's own files under <home>/business/:
   definitions.yaml, guardrails.yaml, playbooks/. Only the business edits them.
 Layer 3 · Runtime: `Knowledge.term()` resolves a term with the precedence
   core safety rules > approved business definitions > Gohvio (community) defaults.
+  A Gohvio default is used only for a term the business has not written at all, and is
+  always named as Gohvio's default.
   A business definition is approved only when its status is active AND it names
   an approver (`approved_by`). An unapproved definition is never applied.
   `Knowledge.precedence_conflicts()` lists every conflict and which layer won;
@@ -204,23 +206,21 @@ class Knowledge:
         return [t for t in self.definitions.terms if dict_core.term_key(t.term) == key]
 
     def term(self, name: str) -> Optional[ResolvedTerm]:
-        """The definition that applies. A declined business entry (not_applicable, removed) is
-        returned over the Gohvio default. Any other unapproved business entry is returned only when
-        nothing else exists, so callers can say it is not approved; they must check `.approved`.
+        """The definition that applies. The Gohvio default is used only when the business has no
+        entry for the term at all. Callers must check `.approved`.
         Two approved entries are equals: `term_conflict` reports them and callers refuse."""
         biz = self.business_entries(name)
         approved = [t for t in biz if t.approved]
         if approved:
             return ResolvedTerm(approved[0], "business")
-        # The business declined this term (not_applicable or removed): Gohvio's default must not
-        # fill the gap. The declined entry is returned; it is not approved, so nothing is applied.
-        declined = [t for t in biz if t.status in DECLINED]
-        if declined:
-            return ResolvedTerm(declined[0], "business")
+        # Any business entry beats the Gohvio default (Emily, 13 Dec 2026): an unapproved one is
+        # returned so callers ask for the approver; a declined one (not_applicable, removed) so they
+        # say it does not apply. Neither is approved, so nothing is applied.
+        if biz:
+            declined = [t for t in biz if t.status in DECLINED]
+            return ResolvedTerm((declined or biz)[0], "business")
         default = self.community["default_terms"].get(dict_core.term_key(name))
-        if default:
-            return ResolvedTerm(default, "community_default")
-        return ResolvedTerm(biz[0], "business") if biz else None
+        return ResolvedTerm(default, "community_default") if default else None
 
     def term_conflict(self, name: str) -> Optional[str]:
         """A conflict between equals that must be answered before the term is used."""
@@ -268,7 +268,7 @@ class Knowledge:
                 elif approved:
                     win, applies = "business", f"the definition approved by {approved[0].approved_by} applies"
                 elif default:
-                    win, applies = "community_default", "the Gohvio default applies, labelled as such"
+                    win, applies = None, "nothing is applied; Gohvio's default is shown for reference only"
                 else:
                     win, applies = None, "nothing is applied"
                 fix = ("set its status to active" + ("" if is_named_approver(t.approved_by) else

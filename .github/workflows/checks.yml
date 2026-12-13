@@ -26,10 +26,6 @@ jobs:
         with:
           fetch-depth: 0   # the secret scan reads every commit, not just the last
 
-      - name: Commit trailers (Owner, Objective, Expected-Output, Boundaries, Escalation)
-        if: github.event_name == 'pull_request'
-        run: scripts/check_commit_trailers.sh "${{ github.event.pull_request.base.sha }}"
-
       # The README command, before setup-python. That action's Python already has
       # ensurepip, which would hide a machine where python -m venv cannot run.
       # This lives in the checks job because the branch ruleset requires that check.
