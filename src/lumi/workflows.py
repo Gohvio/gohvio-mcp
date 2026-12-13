@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Tuple
 
+from gohvio_core.dictionary import core as dict_core
+
 from .contracts import Finding, WorkflowInput, WorkflowSpec
-from .knowledge import Knowledge
+from .knowledge import Knowledge, approve_question
 
 STEP_TEMPLATES: Dict[str, List[Dict[str, Any]]] = {
     "discrepancy_check": [
@@ -41,8 +43,10 @@ def draft(wf: WorkflowInput, kn: Knowledge, connected: List[Dict[str, Any]]) -> 
             fail("NO_DEFINITION", f'"{name}" is not in the business definitions.')
         elif unapproved is not None and not (r.layer == "business" and r.term.approved):
             # Defined but unapproved: say so, even when a Gohvio default also exists.
-            why = "has no approver" if unapproved.status == "active" else f"is {unapproved.status}"
-            fail("NOT_APPROVED", f'"{name}" {why}, so it is not approved.')
+            if unapproved.status == "active":
+                fail("NOT_APPROVED", approve_question(name, dict_core.term_key(name) in kn.community["default_terms"]))
+            else:
+                fail("NOT_APPROVED", f'"{name}" is {unapproved.status}, so it is not approved.')
         elif r.layer != "business":
             fail("COMMUNITY_DEFAULT", f'"{name}" only has a community default; the business has not defined it.')
         elif conflict := kn.term_conflict(name):

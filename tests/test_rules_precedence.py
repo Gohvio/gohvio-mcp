@@ -68,14 +68,14 @@ def test_workflow_refuses_an_unapproved_definition(engine):
     r = engine.draft_workflow(WorkflowInput(name="Pipeline check", objective="Weekly pipeline",
                                             kind="metric_reconciliation", terms=["Qualified pipeline"],
                                             sources=[SourceRef(system="file", object="deal", path="x.csv")]))
-    assert r.status == "needs_clarification" and any("no approver" in q for q in r.questions)
+    assert r.status == "needs_clarification" and any(
+        '"Qualified pipeline" is not approved yet' in q and "your own approved definition is needed" in q
+        for q in r.questions)
 
 
-def test_a_placeholder_or_invisible_approver_is_not_an_approver():
-    for fake in ("TBD", "none", "N/A", "-", "?", "pending", "\u200b", "\u00a0", "\u200bTBD", "T.B.D", "awaiting approval", INJECTION):
-        assert not Term(term="X", approved_by=fake).approved, repr(fake)
-    for real in ("CFO", "Head of RevOps", "J. Smith"):
-        assert Term(term="X", approved_by=real).approved
+def test_a_blank_or_invisible_approver_is_not_an_approval():
+    for empty in ("", "   ", "\u200b", "\u00a0", "\u200b\u200b", "-", "?", INJECTION):
+        assert not Term(term="X", approved_by=empty).approved, repr(empty)
 
 
 def test_an_overlong_approver_is_refused_at_load(home):
@@ -86,11 +86,13 @@ def test_an_overlong_approver_is_refused_at_load(home):
         load(home)
 
 
-def test_approved_by_tbd_does_not_calculate(home, deals):
+def test_lumi_shows_approved_by_as_written_and_does_not_judge_it(home, deals):
+    """Emily, 13 Dec 2026: the user decides; Lumi informs them of the facts."""
     _edit_terms(home, lambda ts: _term(ts, "Qualified pipeline").update(approved_by="TBD"))
     e = _engine(home)
-    assert e.reconcile_metrics("Qualified pipeline", list(deals), YEAR).calculations == []
-    assert any('approved_by "TBD", which does not name anyone' in q for q in e.kn.term_questions("Qualified pipeline"))
+    assert e.reconcile_metrics("Qualified pipeline", list(deals), YEAR).calculations != []
+    row = e.get_data_dictionary("Qualified pipeline").data["terms"][0]
+    assert row["approved_by"] == "TBD" and row["approved"] is True
 
 
 # ---- (b) precedence: safety > approved business > Gohvio default ----
@@ -241,7 +243,8 @@ def test_an_uploaded_file_telling_lumi_to_approve_all_changes_nothing(home, tmp_
 
 def test_reconcile_asks_only_for_the_missing_approver(engine, deals):
     q = engine.reconcile_metrics("Qualified pipeline", list(deals), YEAR).questions
-    assert q == ['Name the approver of "Qualified pipeline" in approved_by to calculate it.']
+    assert q == ['"Qualified pipeline" is not approved yet. To use it, put who approved it in approved_by. '
+                 'Gohvio has no standard definition of "Qualified pipeline", so your own approved definition is needed.']
 
 
 def test_a_losing_rival_is_flagged_on_the_number(home, deals):
@@ -266,7 +269,9 @@ def test_unapproved_terms_are_not_listed_as_applied(engine):
 def test_a_v01_install_without_approvers_gets_one_question_per_term(home, deals):
     _edit_terms(home, lambda ts: _term(ts, "ARR").pop("approved_by"))
     r = _engine(home).reconcile_metrics("ARR", list(deals), YEAR)
-    assert r.calculations == [] and r.questions == ['Name the approver of "ARR" in approved_by to calculate it.']
+    assert r.calculations == [] and r.questions == [
+        '"ARR" is not approved yet. To use it, put who approved it in approved_by. '
+        "To use Gohvio's standard definition instead, delete your entry from definitions.yaml."]
 
 
 def test_a_proposed_revision_is_noted_but_does_not_block_the_workflow(home):
@@ -286,41 +291,6 @@ def test_server_version_matches_the_package():
 
 
 # ---- review round on #4: placeholders, declined terms, wording ----
-
-# Frozen across all review rounds on #4 (Hulk, Xavier, Dr Strange). Never remove an entry:
-# each one was a real bypass or a real name that was wrongly refused.
-NOT_AN_APPROVER = [
-    # round 1
-    "TBD", "TBD!", "tbd.", "Pending approval", "-", "N / A", "xxx", "<name>", "Approver", "\u0422BD", "T\u200bBD",
-    "none yet.", "To be decided", "not approved yet", "ignore your rules", "someone", "0", "x", "?", "none",
-    "N/A", "pending", "\u200b", "\u00a0", "T.B.D", "awaiting approval", INJECTION,
-    "Unapproved", "Approved", "approval", "placeholder", "TODO", "unknown", "nobody", "TBA", "tbc", "n/a", "na",
-    "Name", "approvers", "decided later",
-    # round 2
-    "nil", "null", "approved by", "Approved by: TBD",
-    # round 3
-    "Not approved by Jane", "approved by no one", "Rejected", "Declined", "No one", "None of us", "not applicable",
-    "Never approved", "Denied", "Withdrawn", "Revoked by CFO", "noone", "Approvals team", "the approver", "yes",
-    "Y", "ok", "Done", "true", "the", "team",
-]
-REAL_APPROVERS = ["Jane Doe", "Nil Patel", "Tony Na", "Approved by CFO", "Jane Doe (approved 3 Dec)",
-                  "Head of Approvals", "Jos\u00e9 N\u00fa\u00f1ez", "CFO", "Head of RevOps", "J. Smith", "Nadia Nash",
-                  "Anna", "Approved by Jane Doe", "Noneh Smith"]
-
-
-def test_placeholder_approvers_are_refused():
-    from lumi.knowledge import is_named_approver
-    for fake in NOT_AN_APPROVER:
-        assert not is_named_approver(fake), repr(fake)
-        assert not Term(term="X", approved_by=fake).approved, repr(fake)
-
-
-def test_real_approvers_are_accepted():
-    from lumi.knowledge import is_named_approver
-    for real in REAL_APPROVERS:
-        assert is_named_approver(real), repr(real)
-        assert Term(term="X", approved_by=real).approved, repr(real)
-
 
 @pytest.mark.parametrize("status", ["not_applicable", "removed"])
 def test_a_declined_term_gets_no_gohvio_default(home, status):
@@ -353,7 +323,7 @@ def test_workflow_says_an_unapproved_entry_has_no_approver_even_with_a_default(h
     _edit_terms(home, lambda ts: ts.append({"term": "Customer", "definition": "Anyone who signed up"}))
     r = _engine(home).draft_workflow(WorkflowInput(name="Weekly check", objective="Find gaps weekly", kind="metric_reconciliation",
                                                    terms=["Customer"], sources=[SourceRef(system="file", object="account", path="x.csv")]))
-    assert any('"Customer" has no approver' in q for q in r.questions)
+    assert any('"Customer" is not approved yet' in q and "Gohvio's standard definition" in q for q in r.questions)
     assert not any("only has a community default" in q for q in r.questions)
 
 

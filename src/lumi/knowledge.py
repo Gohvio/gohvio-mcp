@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -105,43 +104,23 @@ class Term(_Strict):
         return self.status == "active" and is_named_approver(self.approved_by)
 
 
-# Words that, anywhere in approved_by, mean it does not name anyone yet, or say no one approved
-# ("Pending approval", "To be decided", "<name>", "Not approved by Jane", "Rejected", "No one").
-# Checked BEFORE approval words are removed, so a negation can never be stripped away.
-_APPROVER_PLACEHOLDER_WORDS = re.compile(
-    r"\b(pending|tbd|tba|tbc|unapproved|decided|unknown|nobody|todo|placeholder|name|awaiting|xxx+|someone|"
-    r"anyone|not|never|no one|noone|none of|rejected|declined|denied|withdrawn|revoked)\b")
-# Placeholders only as the whole value: "Nil Patel" and "Tony Na" are real names.
-_APPROVER_PLACEHOLDERS = {"no", "to do", "yet", "none", "none yet", "nil", "null", "na", "yes", "y", "ok", "done",
-                          "true", "the", "team", "t b d", "t b a", "t b c", "n a"}
-# Approval words are context, not a name: "Jane Doe (approved 3 Dec)" names Jane Doe, while
-# "Approved" or "approved by" alone names nobody. They are removed after the checks above.
-_APPROVAL_WORDS = re.compile(r"\b(approv(e|ed|er|ers|al|als))\b")
-# Cyrillic and Greek letters that look like Latin ones, so "ТBD" (Cyrillic Т) is still TBD.
-_CONFUSABLES = str.maketrans("АВЕКМНОРСТУХаеорсухіІјЈѕЅԁԛԝΑΒΕΖΗΙΚΜΝΟΡΤΥΧαεικνορτυχ",
-                             "ABEKMHOPCTYXaeopcyxiIjJsSdqwABEZHIKMNOPTYXaeiknoptux")
-
-
-def _approver_text(value: str) -> str:
-    v = "".join(ch for ch in value if unicodedata.category(ch) != "Cf")  # invisible formatting characters
-    v = unicodedata.normalize("NFKC", v).translate(_CONFUSABLES).casefold()
-    v = "".join(ch if ch.isalnum() else " " for ch in v)  # punctuation becomes a word break
-    return " ".join(v.split())
-
-
 def is_named_approver(value: str) -> bool:
-    """Refuses a blank or placeholder approver. It does not check who is named: a real-looking
-    name is accepted as written. Needs at least 2 letters, no placeholder word, no instruction."""
+    """Approved means approved_by is filled in (Emily, 13 Dec 2026: the user decides, Lumi
+    informs). Lumi does not judge who is named; it shows approved_by exactly as written so the
+    user sees the fact. Blank or invisible-only values, and text that reads like an instruction
+    (core safety rule), do not count."""
     if not isinstance(value, str) or looks_like_instruction(value):
         return False
-    v = _approver_text(value)
-    if _APPROVER_PLACEHOLDER_WORDS.search(v):
-        return False
-    v = " ".join(_APPROVAL_WORDS.sub(" ", v).split())
-    v = v[3:] if v.startswith("by ") else "" if v == "by" else v
-    if sum(ch.isalpha() for ch in v) < 2 or v in _APPROVER_PLACEHOLDERS:
-        return False
-    return v.replace(" ", "") not in {"na", "tbd", "tba", "tbc"}
+    v = "".join(ch for ch in value if unicodedata.category(ch) != "Cf")  # invisible formatting characters
+    return any(ch.isalnum() for ch in v)
+
+
+def approve_question(name: str, has_default: bool) -> str:
+    """What the user is told about a definition that is not approved (Emily, 13 Dec 2026)."""
+    ask = f'"{name}" is not approved yet. To use it, put who approved it in approved_by.'
+    if has_default:
+        return ask + " To use Gohvio's standard definition instead, delete your entry from definitions.yaml."
+    return ask + f' Gohvio has no standard definition of "{name}", so your own approved definition is needed.'
 
 
 def equals_question(name: str) -> str:
@@ -262,9 +241,7 @@ class Knowledge:
                 add(name, ["business", "business"], None, "Two approved business definitions; neither is applied.", q)
             for t in unapproved:
                 proposed = t.status == "proposed"
-                named = t.approved_by.strip()
-                why = "is proposed" if proposed else (
-                    f'has approved_by "{named}", which does not name anyone' if named else "has no approver")
+                why = "is proposed" if proposed else "has no approver"
                 if len(approved) > 1:
                     win, applies = None, "nothing is applied until the approved definitions are reconciled"
                 elif approved:
@@ -274,9 +251,14 @@ class Knowledge:
                 else:
                     win, applies = None, "nothing is applied"
                 fix = ("set its status to active" + ("" if is_named_approver(t.approved_by) else
-                                                      " and name an approver in approved_by")) if proposed \
-                    else "name an approver in approved_by"
+                                                      " and put who approved it in approved_by")) if proposed \
+                    else "put who approved it in approved_by"
                 fix = f"To use that entry instead, {fix}, or delete it." if approved else f"To use it, {fix}."
+                if not approved and default:
+                    fix += " To use Gohvio's standard definition instead, delete your entry from definitions.yaml."
+                elif not approved:
+                    fix += f' Gohvio has no standard definition of "{name}", so your own approved definition is needed.'
+
                 if len(ts) > 1:
                     lead = f'"{name}" is defined twice in definitions.yaml; one entry {why} and is not applied'
                 else:

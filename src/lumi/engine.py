@@ -16,7 +16,7 @@ from . import audit, discrepancies as disc, metrics, workflows
 from .contracts import (Action, Approval, Certainty, DefinitionApplied, ErrorInfo, Finding, Period, Result,
                         RootCause, SourceRef, SourceUsed, Versions, WorkflowInput)
 from .instance import Instance, InstanceError
-from .knowledge import DECLINED, Knowledge, KnowledgeError, Term, is_named_approver, load as load_knowledge, _community
+from .knowledge import DECLINED, Knowledge, KnowledgeError, Term, approve_question, is_named_approver, load as load_knowledge, _community
 from .safety import NOTHING_CHANGED, SAFETY_RULES, clip, scan_untrusted
 
 VERSION = "0.2.0"
@@ -241,7 +241,7 @@ class LumiEngine:
                                  if not declined and (d := kn.community["default_terms"].get(dict_core.term_key(term)))
                                  else {})},
                         questions=[] if declined else kn.term_questions(term) or [
-                            f'Name an approver for "{term}" in approved_by before using it.'])
+                            approve_question(term, bool(kn.community["default_terms"].get(dict_core.term_key(term))))])
                 entries = [self._dictionary_row(r.term, r.layer)]
                 if r.layer == "community_default":
                     summary = (f'Using Gohvio\'s default definition of "{r.term.term}": your business has not '
@@ -351,7 +351,7 @@ class LumiEngine:
                                   f'"{t.term}" is marked {t.status} by this business; nothing was calculated.')
             if t.status == "proposed":
                 ask = (f'Set "{t.term}" to active to calculate it.' if is_named_approver(t.approved_by) else
-                       f'Set "{t.term}" to active and name its approver in approved_by to calculate it.')
+                       f'Set "{t.term}" to active and put who approved it in approved_by to calculate it.')
                 return self._base("reconcile_metrics", "needs_clarification",
                                   f'"{t.term}" is proposed in this business; nothing was calculated.',
                                   questions=[ask])
@@ -360,7 +360,8 @@ class LumiEngine:
                 why = "has conflicting definitions" if conflict else \
                     "is not approved (no approver)" if not t.approved else "has no compute block"
                 return self._base("reconcile_metrics", "needs_clarification", f'"{t.term}" {why}; nothing was calculated.',
-                                  questions=[conflict or (f'Name the approver of "{t.term}" in approved_by to calculate it.'
+                                  questions=[conflict or (approve_question(t.term, dict_core.term_key(t.term)
+                                                                           in kn.community["default_terms"])
                                                           if not t.approved else '') or f'Give "{t.term}" a compute block (object, '
                                              "aggregate, measure, filters, date_field)."])
             if any(s.object != t.compute.object for s in sources):

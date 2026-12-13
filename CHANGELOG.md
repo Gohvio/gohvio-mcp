@@ -3,7 +3,7 @@
 ## 0.2.0 (not yet tagged)
 
 **Breaking:**
-- A definition is approved only when it is `active` and `approved_by` names someone. Before upgrading, add `approved_by` to every definition in `business/definitions.yaml` that you rely on; otherwise Lumi asks instead of calculating it. Lumi refuses a blank or placeholder approver ("TBD", "Pending approval", "To be decided", "<name>", "N / A", lookalike letters); it does not verify who is named.
+- A definition is approved only when it is `active` and `approved_by` names someone. Before upgrading, add `approved_by` to every definition in `business/definitions.yaml` that you rely on; otherwise Lumi asks instead of calculating it. Any filled-in `approved_by` counts; Lumi shows it as written and does not judge it.
 - A tool call's text is the summary plus any questions, not a second copy of the structured result. Read the structured content for the full record.
 - `get_connected_sources` returns a `read_check` object per CRM (`status` ready, not_ready or unverified; `checked`; `reachable`; `detail`) instead of reporting a credential as connected.
 - Requires Python 3.10 to 3.14. pandas has no 3.15 wheels yet.
