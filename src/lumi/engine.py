@@ -16,7 +16,7 @@ from . import audit, discrepancies as disc, metrics, workflows
 from .contracts import (Action, Approval, Certainty, DefinitionApplied, ErrorInfo, Finding, Period, Result,
                         RootCause, SourceRef, SourceUsed, Versions, WorkflowInput)
 from .instance import Instance, InstanceError
-from .knowledge import DECLINED, Knowledge, KnowledgeError, Term, approve_question, has_approver_value, load as load_knowledge, _community
+from .knowledge import DECLINED, Knowledge, KnowledgeError, Term, approve_question, has_approver_value, show, load as load_knowledge, _community
 from .safety import NOTHING_CHANGED, SAFETY_RULES, clip, scan_untrusted
 
 VERSION = "0.2.0"
@@ -163,7 +163,7 @@ class LumiEngine:
             data = {
                 "precedence": ["core safety rules (cannot be overridden)",
                                "business definitions with approved_by filled in, and business guardrails",
-                               "Gohvio defaults: community methods and starter playbooks"],
+                               "Gohvio's standard definitions, community methods and starter playbooks"],
                 "precedence_conflicts": kn.precedence_conflicts(),
                 "safety_rules": SAFETY_RULES,
                 "definitions": [self._dictionary_row(t, "business") for t in terms if t.approved],
@@ -233,7 +233,7 @@ class LumiEngine:
                     return self._base(
                         "get_data_dictionary", "needs_clarification",
                         (f'"{r.term.term}" is marked {r.term.status} by this business, so no definition applies '
-                         "and the Gohvio default is not used." if declined else
+                         "and Gohvio's standard definition is not used." if declined else
                          f'"{r.term.term}" is not approved, so it is not returned as a definition to use.'
                          + (" Gohvio's standard definition is shown for reference; it is not applied."
                             if kn.community["default_terms"].get(dict_core.term_key(term)) else "")),
@@ -246,10 +246,10 @@ class LumiEngine:
                             approve_question(term, bool(kn.community["default_terms"].get(dict_core.term_key(term))))])
                 entries = [self._dictionary_row(r.term, r.layer)]
                 if r.layer == "community_default":
-                    summary = (f'Using Gohvio\'s default definition of "{r.term.term}": your business has not '
+                    summary = (f'Using Gohvio\'s standard definition of "{r.term.term}": your business has not '
                                "defined it. Add it to definitions.yaml to use your own.")
                 else:
-                    summary = f'1 approved definition: "{r.term.term}" (approved_by: "{r.term.approved_by}").'
+                    summary = f'1 approved definition: "{r.term.term}" (approved_by: {show(r.term.approved_by)}).'
                 return self._base("get_data_dictionary", "ok", summary,
                                   definitions_applied=self._applied([r.term.term]),
                                   data={"terms": entries, "not_applied": not_applied,
@@ -265,7 +265,7 @@ class LumiEngine:
             reference = [self._dictionary_row(t, "community_default")
                          for k, t in sorted(kn.community["default_terms"].items()) if k in waits]
             waiting = [t for t in kn.definitions.terms if not t.approved and t.status not in DECLINED]
-            summary = (f"{len(entries)} approved business term(s); {len(defaults)} Gohvio default(s) in use for "
+            summary = (f"{len(entries)} approved business term(s); {len(defaults)} Gohvio standard definition(s) in use for "
                        "terms your business has not defined.")
             if not_applied:
                 summary += f" {len(not_applied)} business term(s) are not approved and are not applied."
@@ -386,7 +386,7 @@ class LumiEngine:
                 summary += f". Gap {gap:+,.2f} ({calcs[1].source} minus {calcs[0].source})."
             q = [n for n in notes if "currenc" in n]
             return self._base("reconcile_metrics", "needs_clarification" if q else "partial" if notes else "ok",
-                              f'{t.term}, approved_by "{t.approved_by}" ({metrics.describe(t.compute)}): {summary}', questions=q + kn.term_questions(t.term),
+                              f'{t.term}, approved_by {show(t.approved_by)} ({metrics.describe(t.compute)}): {summary}', questions=q + kn.term_questions(t.term),
                               untrusted_content=[f for x in tables for f in scan_untrusted(x.frame, x.name)],
                               sources=[self._used(x) for x in tables], period=period,
                               definitions_applied=self._applied([term], business_only=True), calculations=calcs,

@@ -100,7 +100,7 @@ class Term(_Strict):
 
     @property
     def approved(self) -> bool:
-        """Approved means someone is named as approver. Status alone is not enough."""
+        """Approved means active and approved_by is filled in. Status alone is not enough."""
         return self.status == "active" and has_approver_value(self.approved_by)
 
 
@@ -113,6 +113,13 @@ def has_approver_value(value: str) -> bool:
         return False
     v = "".join(ch for ch in value if unicodedata.category(ch) != "Cf")  # invisible formatting characters
     return any(ch.isalnum() for ch in v)
+
+
+def show(value: str) -> str:
+    """A business-written value placed inside one of Lumi's sentences: line breaks and control
+    characters collapsed to spaces, quotes escaped, wrapped in double quotes. It cannot break out
+    of its quotes or start a new line. Structured fields keep the value exactly as written."""
+    return json.dumps(" ".join(value.split()), ensure_ascii=False)
 
 
 def approve_question(name: str, has_default: bool, proposed: bool = False, has_value: bool = False) -> str:
@@ -250,7 +257,7 @@ class Knowledge:
                 if len(approved) > 1:
                     win, applies = None, "nothing is applied until the approved definitions are reconciled"
                 elif approved:
-                    win, applies = "business", f'the definition with approved_by "{approved[0].approved_by}" applies'
+                    win, applies = "business", f"the definition with approved_by {show(approved[0].approved_by)} applies"
                 elif default:
                     win, applies = None, "nothing is applied; Gohvio's standard definition is shown for reference only"
                 else:
@@ -276,7 +283,7 @@ class Knowledge:
                     win, f"This entry {why}, so it is not applied; {applies}.", question)
             if len(approved) == 1 and default:
                 add(name, ["business", "community_default"], "business",
-                    f'The business definition (approved_by "{approved[0].approved_by}") applies over Gohvio\'s standard definition.')
+                    f"The business definition (approved_by {show(approved[0].approved_by)}) applies over Gohvio's standard definition.")
         # 3. System of record: two approved owners for one field are equals.
         owners: Dict[str, List[str]] = {}
         for t in self.definitions.terms:
