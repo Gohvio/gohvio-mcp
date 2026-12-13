@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Tuple
 from gohvio_core.dictionary import core as dict_core
 
 from .contracts import Finding, WorkflowInput, WorkflowSpec
-from .knowledge import Knowledge, approve_question
+from .knowledge import Knowledge, approve_question, has_approver_value
 
 STEP_TEMPLATES: Dict[str, List[Dict[str, Any]]] = {
     "discrepancy_check": [
@@ -45,6 +45,9 @@ def draft(wf: WorkflowInput, kn: Knowledge, connected: List[Dict[str, Any]]) -> 
             # Defined but unapproved: say so, even when a Gohvio default also exists.
             if unapproved.status == "active":
                 fail("NOT_APPROVED", approve_question(name, dict_core.term_key(name) in kn.community["default_terms"]))
+            elif unapproved.status == "proposed":
+                fail("NOT_APPROVED", approve_question(name, dict_core.term_key(name) in kn.community["default_terms"],
+                                                      proposed=True, has_value=has_approver_value(unapproved.approved_by)))
             else:
                 fail("NOT_APPROVED", f'"{name}" is {unapproved.status}, so it is not approved.')
         elif r.layer != "business":

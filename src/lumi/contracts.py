@@ -57,7 +57,8 @@ class DefinitionApplied(BaseModel):
     term: str
     version: Optional[int] = None
     status: str
-    approved: bool = False  # active AND a named approver (business); community defaults are never "approved"
+    approved: bool = False  # active AND approved_by filled in (business); Gohvio defaults are never "approved"
+    approved_by: str = ""  # exactly as the business wrote it; Lumi does not judge it
     layer: Literal["business", "community_default"]
 
 

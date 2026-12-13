@@ -110,7 +110,7 @@ def test_an_unapproved_business_definition_is_asked_about_not_replaced_by_the_de
     e = _engine(home)
     assert e.kn.term("Customer").layer == "business" and not e.kn.term("Customer").term.approved
     c = next(c for c in e.kn.precedence_conflicts() if c["subject"] == "Customer")
-    assert c["winner"] is None and "has no approver" in c["question"]
+    assert c["winner"] is None and '"Customer" is not approved yet' in c["question"]
     _edit_terms(home, lambda ts: _term(ts, "Customer").update(approved_by="COO"))
     assert _engine(home).kn.term("Customer").layer == "business"
 
@@ -121,7 +121,7 @@ def test_approved_beats_an_unapproved_duplicate(home, deals):
     r = e.reconcile_metrics("ARR", list(deals), YEAR)
     assert r.status == "ok" and [c.value for c in r.calculations] == [410_000.0, 387_000.0]
     c = [c for c in e.kn.precedence_conflicts() if c["subject"] == "ARR" and c["winner"] == "business"]
-    assert any("by CFO" in x["detail"] and "not applied" in x["detail"] for x in c)
+    assert any('approved_by "CFO"' in x["detail"] and "not applied" in x["detail"] for x in c)
 
 
 def test_two_approved_definitions_are_equals_and_nothing_is_picked(home, deals):
@@ -251,7 +251,7 @@ def test_a_losing_rival_is_flagged_on_the_number(home, deals):
     _edit_terms(home, lambda ts: ts.append({"term": "ARR", "definition": "A rival ARR"}))
     r = _engine(home).reconcile_metrics("ARR", list(deals), YEAR)
     assert r.status == "ok" and len(r.questions) == 1
-    assert "defined twice" in r.questions[0] and "approved by CFO applies" in r.questions[0]
+    assert "defined twice" in r.questions[0] and 'approved_by "CFO" applies' in r.questions[0]
 
 
 def test_unapproved_terms_are_not_listed_as_applied(engine):
@@ -280,7 +280,7 @@ def test_a_proposed_revision_is_noted_but_does_not_block_the_workflow(home):
         name="Weekly ARR check", objective="Keep ARR equal across systems", kind="metric_reconciliation",
         terms=["ARR"], sources=[SourceRef(system="file", object="deal", path="x.csv")]))
     assert wf.status == "ok" and "0 issue(s)" in wf.summary
-    assert any("proposed" in q and "approved by CFO applies" in q for q in wf.questions)
+    assert any("proposed" in q and 'approved_by "CFO" applies' in q for q in wf.questions)
 
 
 def test_server_version_matches_the_package():
@@ -351,4 +351,16 @@ def test_business_context_for_a_topic_lists_only_its_questions(home):
 def test_a_proposed_term_with_an_approver_is_only_asked_to_be_active(home, deals):
     _edit_terms(home, lambda ts: _term(ts, "ARR").update(status="proposed"))
     r = _engine(home).reconcile_metrics("ARR", list(deals), YEAR)
-    assert r.questions == ['Set "ARR" to active to calculate it.']
+    assert r.questions == ['"ARR" is proposed, not active yet. To use it, set its status to active. '
+                           "To use Gohvio's standard definition instead, delete your entry from definitions.yaml."]
+
+
+def test_results_that_use_a_definition_show_approved_by_as_written(home, deals):
+    """Dr Strange, #4: the promise "shown as written" holds where the definition is used."""
+    _edit_terms(home, lambda ts: _term(ts, "ARR").update(approved_by="Not approved"))
+    r = _engine(home).reconcile_metrics("ARR", list(deals), YEAR)
+    assert r.calculations and r.summary.startswith('ARR, approved_by "Not approved" (')
+    assert [(d.term, d.approved_by) for d in r.definitions_applied] == [("ARR", "Not approved")]
+    one = _engine(home).get_data_dictionary("ARR")
+    assert one.summary == '1 approved definition: "ARR" (approved_by: "Not approved").'
+    assert one.definitions_applied[0].approved_by == "Not approved"

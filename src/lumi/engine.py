@@ -16,7 +16,7 @@ from . import audit, discrepancies as disc, metrics, workflows
 from .contracts import (Action, Approval, Certainty, DefinitionApplied, ErrorInfo, Finding, Period, Result,
                         RootCause, SourceRef, SourceUsed, Versions, WorkflowInput)
 from .instance import Instance, InstanceError
-from .knowledge import DECLINED, Knowledge, KnowledgeError, Term, approve_question, is_named_approver, load as load_knowledge, _community
+from .knowledge import DECLINED, Knowledge, KnowledgeError, Term, approve_question, has_approver_value, load as load_knowledge, _community
 from .safety import NOTHING_CHANGED, SAFETY_RULES, clip, scan_untrusted
 
 VERSION = "0.2.0"
@@ -129,7 +129,9 @@ class LumiEngine:
                 continue
             if r and not (business_only and r.layer != "business"):
                 out.append(DefinitionApplied(term=r.term.term, version=r.term.version, status=r.term.status,
-                                             approved=r.layer == "business" and r.term.approved, layer=r.layer))
+                                             approved=r.layer == "business" and r.term.approved,
+                                             approved_by=r.term.approved_by if r.layer == "business" else "",
+                                             layer=r.layer))
         return out
 
     def _pair(self, a: SourceRef, b: SourceRef):
@@ -160,7 +162,7 @@ class LumiEngine:
                 q.append(f'No definition matches "{topic}". Did you mean "{s}"?')
             data = {
                 "precedence": ["core safety rules (cannot be overridden)",
-                               "business definitions with a named approver, and business guardrails",
+                               "business definitions with approved_by filled in, and business guardrails",
                                "Gohvio defaults: community methods and starter playbooks"],
                 "precedence_conflicts": kn.precedence_conflicts(),
                 "safety_rules": SAFETY_RULES,
@@ -233,7 +235,7 @@ class LumiEngine:
                         (f'"{r.term.term}" is marked {r.term.status} by this business, so no definition applies '
                          "and the Gohvio default is not used." if declined else
                          f'"{r.term.term}" is not approved, so it is not returned as a definition to use.'
-                         + (" Gohvio's default is shown under community_default for reference; it is not applied."
+                         + (" Gohvio's standard definition is shown for reference; it is not applied."
                             if kn.community["default_terms"].get(dict_core.term_key(term)) else "")),
                         definitions_applied=[],
                         data={"terms": [], "not_applied": not_applied, "precedence_conflicts": conflicts,
@@ -247,7 +249,7 @@ class LumiEngine:
                     summary = (f'Using Gohvio\'s default definition of "{r.term.term}": your business has not '
                                "defined it. Add it to definitions.yaml to use your own.")
                 else:
-                    summary = f'1 approved definition: "{r.term.term}".'
+                    summary = f'1 approved definition: "{r.term.term}" (approved_by: "{r.term.approved_by}").'
                 return self._base("get_data_dictionary", "ok", summary,
                                   definitions_applied=self._applied([r.term.term]),
                                   data={"terms": entries, "not_applied": not_applied,
@@ -350,11 +352,10 @@ class LumiEngine:
                 return self._base("reconcile_metrics", "needs_clarification",
                                   f'"{t.term}" is marked {t.status} by this business; nothing was calculated.')
             if t.status == "proposed":
-                ask = (f'Set "{t.term}" to active to calculate it.' if is_named_approver(t.approved_by) else
-                       f'Set "{t.term}" to active and put who approved it in approved_by to calculate it.')
                 return self._base("reconcile_metrics", "needs_clarification",
                                   f'"{t.term}" is proposed in this business; nothing was calculated.',
-                                  questions=[ask])
+                                  questions=[approve_question(t.term, dict_core.term_key(t.term) in kn.community["default_terms"],
+                                                              proposed=True, has_value=has_approver_value(t.approved_by))])
             conflict = kn.term_conflict(t.term)
             if conflict or not t.approved or t.compute is None:
                 why = "has conflicting definitions" if conflict else \
@@ -385,7 +386,7 @@ class LumiEngine:
                 summary += f". Gap {gap:+,.2f} ({calcs[1].source} minus {calcs[0].source})."
             q = [n for n in notes if "currenc" in n]
             return self._base("reconcile_metrics", "needs_clarification" if q else "partial" if notes else "ok",
-                              f"{t.term} ({metrics.describe(t.compute)}): {summary}", questions=q + kn.term_questions(t.term),
+                              f'{t.term}, approved_by "{t.approved_by}" ({metrics.describe(t.compute)}): {summary}', questions=q + kn.term_questions(t.term),
                               untrusted_content=[f for x in tables for f in scan_untrusted(x.frame, x.name)],
                               sources=[self._used(x) for x in tables], period=period,
                               definitions_applied=self._applied([term], business_only=True), calculations=calcs,

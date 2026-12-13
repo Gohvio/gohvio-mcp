@@ -101,10 +101,10 @@ class Term(_Strict):
     @property
     def approved(self) -> bool:
         """Approved means someone is named as approver. Status alone is not enough."""
-        return self.status == "active" and is_named_approver(self.approved_by)
+        return self.status == "active" and has_approver_value(self.approved_by)
 
 
-def is_named_approver(value: str) -> bool:
+def has_approver_value(value: str) -> bool:
     """Approved means approved_by is filled in (Emily, 13 Dec 2026: the user decides, Lumi
     informs). Lumi does not judge who is named; it shows approved_by exactly as written so the
     user sees the fact. Blank or invisible-only values, and text that reads like an instruction
@@ -115,9 +115,14 @@ def is_named_approver(value: str) -> bool:
     return any(ch.isalnum() for ch in v)
 
 
-def approve_question(name: str, has_default: bool) -> str:
-    """What the user is told about a definition that is not approved (Emily, 13 Dec 2026)."""
-    ask = f'"{name}" is not approved yet. To use it, put who approved it in approved_by.'
+def approve_question(name: str, has_default: bool, proposed: bool = False, has_value: bool = False) -> str:
+    """What the user is told about a definition that is not approved (Emily, 13 Dec 2026).
+    The one message for every tool: approve it, or use Gohvio's standard definition, or add your own."""
+    if proposed:
+        ask = f'"{name}" is proposed, not active yet. To use it, set its status to active' + \
+            ("." if has_value else " and put who approved it in approved_by.")
+    else:
+        ask = f'"{name}" is not approved yet. To use it, put who approved it in approved_by.'
     if has_default:
         return ask + " To use Gohvio's standard definition instead, delete your entry from definitions.yaml."
     return ask + f' Gohvio has no standard definition of "{name}", so your own approved definition is needed.'
@@ -245,12 +250,12 @@ class Knowledge:
                 if len(approved) > 1:
                     win, applies = None, "nothing is applied until the approved definitions are reconciled"
                 elif approved:
-                    win, applies = "business", f"the definition approved by {approved[0].approved_by} applies"
+                    win, applies = "business", f'the definition with approved_by "{approved[0].approved_by}" applies'
                 elif default:
-                    win, applies = None, "nothing is applied; Gohvio's default is shown for reference only"
+                    win, applies = None, "nothing is applied; Gohvio's standard definition is shown for reference only"
                 else:
                     win, applies = None, "nothing is applied"
-                fix = ("set its status to active" + ("" if is_named_approver(t.approved_by) else
+                fix = ("set its status to active" + ("" if has_approver_value(t.approved_by) else
                                                       " and put who approved it in approved_by")) if proposed \
                     else "put who approved it in approved_by"
                 fix = f"To use that entry instead, {fix}, or delete it." if approved else f"To use it, {fix}."
@@ -263,13 +268,15 @@ class Knowledge:
                     lead = f'"{name}" is defined twice in definitions.yaml; one entry {why} and is not applied'
                 else:
                     lead = f'"{name}" {why}, so it is not applied'
+                question = f"{lead}. {fix}" if win is None and not approved else f"{lead}; {applies}. {fix}"
+                if len(ts) == 1:  # the one message every tool uses
+                    question = approve_question(name, bool(default), proposed, has_approver_value(t.approved_by))
                 add(name, ["business (not approved)"] + (["business"] if approved else
                                                           ["community_default"] if default else []),
-                    win, f"This entry {why}, so it is not applied; {applies}.",
-                    f"{lead}. {fix}" if win is None and not approved else f"{lead}; {applies}. {fix}")
+                    win, f"This entry {why}, so it is not applied; {applies}.", question)
             if len(approved) == 1 and default:
                 add(name, ["business", "community_default"], "business",
-                    f"The business definition (approved by {approved[0].approved_by}) applies over the Gohvio default.")
+                    f'The business definition (approved_by "{approved[0].approved_by}") applies over Gohvio\'s standard definition.')
         # 3. System of record: two approved owners for one field are equals.
         owners: Dict[str, List[str]] = {}
         for t in self.definitions.terms:
