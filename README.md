@@ -100,7 +100,7 @@ Where your rules conflict or are incomplete, Lumi asks rather than choosing. `ge
 - [SECURITY.md](SECURITY.md): threat model, controls, and what local deployment does **not** guarantee.
 - [RESPONSIBILITIES.md](RESPONSIBILITIES.md): what this software does and what the installing business must do.
 - [CONTRIBUTING.md](CONTRIBUTING.md): how community methods and connectors are reviewed, tested and released.
-- [docs/architecture.md](docs/architecture.md): v0.1 architecture, specifications and the test plan.
+- [docs/architecture.md](docs/architecture.md): architecture, specifications and the test plan.
 
 ## Status
 

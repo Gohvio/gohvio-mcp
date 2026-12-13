@@ -167,7 +167,8 @@ def test_unknown_keys_in_business_rules_are_refused_in_plain_words(home):
     # Fixing the file is picked up without a restart.
     d["terms"][0].pop("override_safety")
     (home / "business/definitions.yaml").write_text(yaml.safe_dump(d))
-    assert e.get_business_context().status == "ok"
+    fixed = e.get_business_context()  # the demo's "Qualified pipeline" has no approver, so Lumi asks
+    assert fixed.error is None and fixed.status == "needs_clarification"
 
 
 def test_invalid_yaml_names_the_line(home):

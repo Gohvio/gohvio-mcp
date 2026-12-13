@@ -105,15 +105,17 @@ class Term(_Strict):
         return self.status == "active" and is_named_approver(self.approved_by)
 
 
-# Words that, anywhere in approved_by, mean it does not name anyone yet
-# ("Pending approval", "To be decided", "<name>", "not approved yet").
+# Words that, anywhere in approved_by, mean it does not name anyone yet, or say no one approved
+# ("Pending approval", "To be decided", "<name>", "Not approved by Jane", "Rejected", "No one").
+# Checked BEFORE approval words are removed, so a negation can never be stripped away.
 _APPROVER_PLACEHOLDER_WORDS = re.compile(
-    r"\b(pending|tbd|tba|tbc|unapproved|decided|unknown|nobody|todo|placeholder|name|awaiting|xxx+|someone|anyone)\b")
+    r"\b(pending|tbd|tba|tbc|unapproved|decided|unknown|nobody|todo|placeholder|name|awaiting|xxx+|someone|"
+    r"anyone|not|never|no one|noone|none of|rejected|declined|denied|withdrawn|revoked)\b")
 # Placeholders only as the whole value: "Nil Patel" and "Tony Na" are real names.
-_APPROVER_PLACEHOLDERS = {"no", "to do", "not", "not yet", "yet", "none", "none yet", "nil", "null", "na",
-                          "t b d", "t b a", "t b c", "n a"}
+_APPROVER_PLACEHOLDERS = {"no", "to do", "yet", "none", "none yet", "nil", "null", "na", "yes", "y", "ok", "done",
+                          "true", "the", "team", "t b d", "t b a", "t b c", "n a"}
 # Approval words are context, not a name: "Jane Doe (approved 3 Dec)" names Jane Doe, while
-# "Approved" or "approved by" alone names nobody. They are removed before the name is checked.
+# "Approved" or "approved by" alone names nobody. They are removed after the checks above.
 _APPROVAL_WORDS = re.compile(r"\b(approv(e|ed|er|ers|al|als))\b")
 # Cyrillic and Greek letters that look like Latin ones, so "ТBD" (Cyrillic Т) is still TBD.
 _CONFUSABLES = str.maketrans("АВЕКМНОРСТУХаеорсухіІјЈѕЅԁԛԝΑΒΕΖΗΙΚΜΝΟΡΤΥΧαεικνορτυχ",

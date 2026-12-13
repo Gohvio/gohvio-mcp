@@ -18,7 +18,7 @@ The full audit of Gohvio's private application is in Gohvio's internal notes. Wh
 
 Mirroring: `scripts/sync_core.py` copies an explicit file list at a pinned commit and rewrites only the package prefix. `CORE_SOURCE.lock` records source and mirror hashes, and `tests/test_architecture.py` fails if a mirrored file is edited. Gohvio's application remains the single source of truth.
 
-## 2. v0.1 architecture
+## 2. Architecture
 
 ```
 transport      MCP stdio (official Python SDK, protocol 2025-11-25 and 2026-07-28)
@@ -29,7 +29,7 @@ connectors     src/gohvio_connectors  HubSpot, Salesforce, files, handed-in reco
 installation   <home>/             one per business: instance, sources, business rules, audit
 ```
 
-Tests enforce the boundaries: `lumi`, `gohvio_connectors` and `gohvio_core` never import the MCP SDK or any AI vendor SDK. Remote transport later means adding an entry point that serves the same `build()` over Streamable HTTP. That needs auth (OAuth) and per-tenant homes, which v0.1 deliberately does not build.
+Tests enforce the boundaries: `lumi`, `gohvio_connectors` and `gohvio_core` never import the MCP SDK or any AI vendor SDK. Remote transport later means adding an entry point that serves the same `build()` over Streamable HTTP. That needs auth (OAuth) and per-tenant homes, which this server deliberately does not build.
 
 ## 3. Security threat assessment
 
@@ -71,7 +71,7 @@ See [SECURITY.md](../SECURITY.md) and [RESPONSIBILITIES.md](../RESPONSIBILITIES.
 - `gohvio://knowledge`
 - `gohvio://mappings/{system}`
 
-Stored findings are not a resource in v0.1. The server is stateless, so findings are recomputed from current data.
+Stored findings are not a resource. The server is stateless, so findings are recomputed from current data.
 
 **Prompts:**
 - `arr_reconciliation`

@@ -16,7 +16,7 @@ from . import audit, discrepancies as disc, metrics, workflows
 from .contracts import (Action, Approval, Certainty, DefinitionApplied, ErrorInfo, Finding, Period, Result,
                         RootCause, SourceRef, SourceUsed, Versions, WorkflowInput)
 from .instance import Instance, InstanceError
-from .knowledge import DECLINED, Knowledge, KnowledgeError, Term, load as load_knowledge, _community
+from .knowledge import DECLINED, Knowledge, KnowledgeError, Term, is_named_approver, load as load_knowledge, _community
 from .safety import NOTHING_CHANGED, SAFETY_RULES, clip, scan_untrusted
 
 VERSION = "0.2.0"
@@ -149,7 +149,10 @@ class LumiEngine:
                      if not topic or dict_core.mentions(f"{r.name} {r.description} {r.term or ''}", topic)]
             methods = {k: {"title": m["title"], "summary": m["summary"], "version": m["version"]}
                        for k, m in kn.community["methods"].items()}
-            q = kn.conflicts()
+            if topic:  # only this topic's questions
+                q = list(dict.fromkeys(x for t in terms for x in kn.term_questions(t.term)))
+            else:
+                q = kn.conflicts()
             if not kn.definitions.terms:
                 q.append("This business has no definitions yet. Add its terms (ARR, Customer, ...) to "
                          "business/definitions.yaml; the demo installation shows the format.")
@@ -168,7 +171,7 @@ class LumiEngine:
                 "community_methods": methods,
                 "starter_playbooks": sorted(kn.community["playbooks"]),
             }
-            waiting = any(self._waits_over_default(t) for t in terms)
+            waiting = any(not t.approved and t.status not in DECLINED for t in terms)
             return self._base("get_business_context",
                               "needs_clarification" if waiting else "ok" if (terms or rules or not topic) else "no_data",
                               f"{len(terms)} business definition(s), {sum(t.approved for t in terms)} approved, and {len(rules)} guardrail(s)"
@@ -259,7 +262,7 @@ class LumiEngine:
             waits = {dict_core.term_key(t.term) for t in kn.definitions.terms if self._waits_over_default(t)}
             reference = [self._dictionary_row(t, "community_default")
                          for k, t in sorted(kn.community["default_terms"].items()) if k in waits]
-            waiting = [t for t in kn.definitions.terms if self._waits_over_default(t)]
+            waiting = [t for t in kn.definitions.terms if not t.approved and t.status not in DECLINED]
             summary = (f"{len(entries)} approved business term(s); {len(defaults)} Gohvio default(s) in use for "
                        "terms your business has not defined.")
             if not_applied:
@@ -336,15 +339,6 @@ class LumiEngine:
                 raise ConnectorError("INVALID_INPUT", f"Pass one or two sources (got {len(sources)}).",
                                      "Reconcile two sources at a time; run again for a third.")
             r = kn.term(term)
-            if (r is None or r.layer != "business") and (biz := kn.business_entries(term)):
-                if all(b.status == "proposed" for b in biz):
-                    return self._base("reconcile_metrics", "needs_clarification",
-                                      f'"{term}" is proposed in this business; nothing was calculated.',
-                                      questions=[f'Set "{term}" to active and name its approver in approved_by '
-                                                 "to calculate it."])
-                return self._base("reconcile_metrics", "needs_clarification",
-                                  f'"{term}" has no approved definition in this business; nothing was calculated.',
-                                  questions=[f'Name the approver of "{term}" in approved_by to calculate it.'])
             if r is None or r.layer != "business":
                 s = kn.suggest(term)
                 return self._base("reconcile_metrics", "needs_clarification",
@@ -356,10 +350,11 @@ class LumiEngine:
                 return self._base("reconcile_metrics", "needs_clarification",
                                   f'"{t.term}" is marked {t.status} by this business; nothing was calculated.')
             if t.status == "proposed":
+                ask = (f'Set "{t.term}" to active to calculate it.' if is_named_approver(t.approved_by) else
+                       f'Set "{t.term}" to active and name its approver in approved_by to calculate it.')
                 return self._base("reconcile_metrics", "needs_clarification",
                                   f'"{t.term}" is proposed in this business; nothing was calculated.',
-                                  questions=[f'Set "{t.term}" to active and name its approver in approved_by '
-                                             "to calculate it."])
+                                  questions=[ask])
             conflict = kn.term_conflict(t.term)
             if conflict or not t.approved or t.compute is None:
                 why = "has conflicting definitions" if conflict else \
