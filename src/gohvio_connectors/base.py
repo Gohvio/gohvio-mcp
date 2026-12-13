@@ -12,6 +12,8 @@ Read-only is enforced twice:
 """
 from __future__ import annotations
 
+from importlib.metadata import PackageNotFoundError, version as _pkg_version
+
 import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Pattern
@@ -27,6 +29,11 @@ MAX_RECORDS = 10_000
 HTTP_TIMEOUT_S = 30.0
 
 
+try:
+    VERSION = _pkg_version("gohvio-lumi-mcp")
+except PackageNotFoundError:  # running from a source tree without an install
+    VERSION = "dev"
+
 class ConnectorError(Exception):
     """A failure the user can act on. `code` is one of the Result error codes."""
 
@@ -38,7 +45,7 @@ class ConnectorError(Exception):
 class WriteBlocked(ConnectorError):
     def __init__(self, method: str, path: str):
         super().__init__("WRITE_BLOCKED", f"Refused {method} {path}: this server is read-only.",
-                         "Nothing was sent. Gohvio Lumi MCP v0.1 never writes to source systems.")
+                         f"Nothing was sent. Gohvio Lumi MCP {VERSION} never writes to source systems.")
 
 
 @dataclass
@@ -73,7 +80,7 @@ class ReadOnlyHttp:
         self._client = httpx.Client(base_url=base_url, timeout=HTTP_TIMEOUT_S, transport=transport,
                                     headers={"Authorization": f"Bearer {token}",
                                              "Accept": "application/json",
-                                             "User-Agent": "gohvio-lumi-mcp/0.1"})
+                                             "User-Agent": f"gohvio-lumi-mcp/{VERSION}"})
 
     def get(self, path: str, params: Optional[Dict[str, Any]] = None) -> Any:
         return self._send("GET", path, params=params)
@@ -111,7 +118,12 @@ class ReadOnlyHttp:
             # Status only: response bodies can echo request details.
             raise ConnectorError("SOURCE_ERROR", f"The source answered HTTP {r.status_code}.",
                                  "Check the object and field names exist in this account.")
-        return r.json()
+        try:
+            return r.json()
+        except ValueError:  # a proxy, SSO or captive-portal page answered instead of the API
+            raise ConnectorError("SOURCE_ERROR", "The source answered, but not with JSON from its API.",
+                                 "A proxy or sign-in page may be in the way. Check the source's API address "
+                                 "and network.") from None
 
     def close(self) -> None:
         self._client.close()

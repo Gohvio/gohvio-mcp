@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Tuple
 
+from gohvio_core.dictionary import core as dict_core
+
 from .contracts import Finding, WorkflowInput, WorkflowSpec
-from .knowledge import Knowledge
+from .knowledge import Knowledge, approve_question, has_approver_value
 
 STEP_TEMPLATES: Dict[str, List[Dict[str, Any]]] = {
     "discrepancy_check": [
@@ -20,7 +22,7 @@ STEP_TEMPLATES: Dict[str, List[Dict[str, Any]]] = {
     ],
     "guardrail_check": [
         {"do": "get_business_context", "why": "Load the business's active guardrails"},
-        {"do": "run_guardrails", "why": "Evaluate them on each source (planned tool; not in v0.1)"},
+        {"do": "run_guardrails", "why": "Evaluate them on each source (planned tool; not in this version)"},
         {"do": "report", "why": "Report failing records to the rule owner"},
     ],
 }
@@ -35,14 +37,27 @@ def draft(wf: WorkflowInput, kn: Knowledge, connected: List[Dict[str, Any]]) -> 
     defs: List[str] = []
     for name in wf.terms:
         r = kn.term(name)
+        unapproved = r.term if r and r.layer == "business" and not r.term.approved else \
+            next((t for t in kn.business_entries(name) if not t.approved), None)
         if r is None:
             fail("NO_DEFINITION", f'"{name}" is not in the business definitions.')
+        elif unapproved is not None and not (r.layer == "business" and r.term.approved):
+            # Defined but unapproved: say so, even when a Gohvio default also exists.
+            if unapproved.status == "active":
+                fail("NOT_APPROVED", approve_question(name, dict_core.term_key(name) in kn.community["default_terms"]))
+            elif unapproved.status == "proposed":
+                fail("NOT_APPROVED", approve_question(name, dict_core.term_key(name) in kn.community["default_terms"],
+                                                      proposed=True, has_value=has_approver_value(unapproved.approved_by)))
+            else:
+                fail("NOT_APPROVED", f'"{name}" is {unapproved.status}, so it is not approved.')
         elif r.layer != "business":
-            fail("COMMUNITY_DEFAULT", f'"{name}" only has a community default; the business has not defined it.')
-        elif r.term.status != "active":
-            fail("NOT_APPROVED", f'"{name}" is {r.term.status}, not approved.')
+            fail("COMMUNITY_DEFAULT", f'"{name}" only has Gohvio\'s standard definition; the business has not defined it.')
+        elif conflict := kn.term_conflict(name):
+            fail("CONFLICT", conflict)
         else:
             defs.append(f"{r.term.term} v{r.term.version}")
+            for q in kn.term_questions(name):  # e.g. a losing unapproved rival: flagged, not blocking
+                checks.append(Finding(id=f"v_NOTE_{len(checks)}", kind="validation", title=q, cause="CONFLICT_NOTE"))
             if wf.kind == "metric_reconciliation" and r.term.compute is None:
                 fail("NO_COMPUTE", f'"{name}" has no compute block, so code cannot calculate it.')
     if wf.kind == "metric_reconciliation" and not wf.terms:
@@ -52,12 +67,20 @@ def draft(wf: WorkflowInput, kn: Knowledge, connected: List[Dict[str, Any]]) -> 
     status = {c["system"]: c for c in connected}
     for s in wf.sources:
         c = status.get(s.system, {})
-        if s.system in ("hubspot", "salesforce") and not (c.get("enabled") and c.get("credential_found")):
-            fail("NOT_CONNECTED", f"{s.system} is not connected in this installation.")
+        if s.system in ("hubspot", "salesforce"):
+            chk = c.get("read_check") or {}
+            if chk.get("status") == "unverified" and c.get("credential_found"):
+                # Configured, not pinged here: shown, never blocks. get_connected_sources checks access.
+                checks.append(Finding(id=f"v_NOTE_{len(checks)}", kind="validation", cause="CONFLICT_NOTE",
+                                      title=f"{s.system} is configured but unverified: run get_connected_sources "
+                                            "to check read access before relying on this workflow."))
+            elif chk.get("status") != "ready":
+                fail("NOT_CONNECTED", f"{s.system} is not connected ({chk.get('status', 'unverified')}): "
+                                      f"{(chk.get('detail') or 'no read check has succeeded').rstrip('.')}.")
         if s.system == "records":
             fail("RECORDS_SOURCE", "A recurring workflow cannot depend on records pasted in once; "
                                    "use a connected system or a file location.")
-    rule_ids = sorted({rid for name in wf.terms if (r := kn.term(name)) and r.layer == "business"
+    rule_ids = sorted({rid for name in wf.terms if (r := kn.term(name)) and r.layer == "business" and r.term.approved
                        for rid in r.term.rule_ids})
     spec = WorkflowSpec(
         name=wf.name, objective=wf.objective,
@@ -73,9 +96,9 @@ def draft(wf: WorkflowInput, kn: Knowledge, connected: List[Dict[str, Any]]) -> 
                             "no shared key between sources (discrepancy check)",
                             "a source exceeds 10,000 records (pull refused, never partial)"],
         approvals=[{"step": "activate this workflow", "who": "the business owner of each definition used"},
-                   {"step": "any change to a source system", "who": "two people (not available in v0.1)"}],
+                   {"step": "any change to a source system", "who": "two people (not available in this version)"}],
         execution_permissions={"level": "L2 propose", "writes": False, "sends": False,
-                               "note": "v0.1 cannot run, schedule or activate workflows."},
+                               "note": "This server cannot run, schedule or activate workflows."},
         audit={"log_every_run": True, "record_versions": ["community release", "business rules", "definitions"],
                "keep_evidence_days": 90},
     )

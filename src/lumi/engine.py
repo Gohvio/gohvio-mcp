@@ -1,4 +1,4 @@
-"""Lumi runtime (layer 3): the eight v0.1 operations, independent of any MCP SDK
+"""Lumi runtime (layer 3): the eight operations, independent of any MCP SDK
 or AI client. Every operation returns a `Result`, writes one audit line and
 never writes to a source system.
 """
@@ -16,10 +16,10 @@ from . import audit, discrepancies as disc, metrics, workflows
 from .contracts import (Action, Approval, Certainty, DefinitionApplied, ErrorInfo, Finding, Period, Result,
                         RootCause, SourceRef, SourceUsed, Versions, WorkflowInput)
 from .instance import Instance, InstanceError
-from .knowledge import Knowledge, KnowledgeError, load as load_knowledge, _community
+from .knowledge import DECLINED, Knowledge, KnowledgeError, Term, approve_question, has_approver_value, show, load as load_knowledge, _community
 from .safety import NOTHING_CHANGED, SAFETY_RULES, clip, scan_untrusted
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 _CORE_COMMIT_FILE = Path(__file__).resolve().parent.parent / "gohvio_core" / "SOURCE_COMMIT"
 
 CAUSE_PLAIN = {
@@ -118,11 +118,19 @@ class LumiEngine:
                           pulled_at=t.pulled_at, notes=list(t.notes))
 
     def _applied(self, names: List[str], business_only: bool = False) -> List[DefinitionApplied]:
-        out = []
+        out, seen = [], set()
         for n in names:
+            key = dict_core.term_key(n)
+            if key in seen or self.kn.term_conflict(n):  # equals: nothing is applied, so nothing is listed
+                continue
+            seen.add(key)
             r = self.kn.term(n)
+            if r and r.layer == "business" and not r.term.approved:  # not approved: not applied
+                continue
             if r and not (business_only and r.layer != "business"):
                 out.append(DefinitionApplied(term=r.term.term, version=r.term.version, status=r.term.status,
+                                             approved=r.layer == "business" and r.term.approved,
+                                             approved_by=r.term.approved_by if r.layer == "business" else "",
                                              layer=r.layer))
         return out
 
@@ -143,59 +151,152 @@ class LumiEngine:
                      if not topic or dict_core.mentions(f"{r.name} {r.description} {r.term or ''}", topic)]
             methods = {k: {"title": m["title"], "summary": m["summary"], "version": m["version"]}
                        for k, m in kn.community["methods"].items()}
-            q = kn.conflicts()
+            if topic:  # only this topic's questions
+                q = list(dict.fromkeys(x for t in terms for x in kn.term_questions(t.term)))
+            else:
+                q = kn.conflicts()
             if not kn.definitions.terms:
                 q.append("This business has no definitions yet. Add its terms (ARR, Customer, ...) to "
                          "business/definitions.yaml; the demo installation shows the format.")
             elif topic and not terms and (s := kn.suggest(topic)):
                 q.append(f'No definition matches "{topic}". Did you mean "{s}"?')
             data = {
-                "precedence": ["core safety rules (cannot be overridden)", "business definitions and guardrails",
-                               "approved community methods and starter playbooks"],
+                "precedence": ["core safety rules (cannot be overridden)",
+                               "business definitions with approved_by filled in, and business guardrails",
+                               "Gohvio's standard definitions, community methods and starter playbooks"],
+                "precedence_conflicts": kn.precedence_conflicts(),
                 "safety_rules": SAFETY_RULES,
-                "definitions": [t.model_dump(exclude_defaults=True) for t in terms],
+                "definitions": [self._dictionary_row(t, "business") for t in terms if t.approved],
+                "not_applied": [self._dictionary_row(t, "business") for t in terms if not t.approved],
                 "guardrails": [r.model_dump(exclude_none=True) for r in rules],
                 "business_playbooks": sorted(kn.playbooks),
                 "community_methods": methods,
                 "starter_playbooks": sorted(kn.community["playbooks"]),
             }
-            return self._base("get_business_context", "ok" if (terms or rules or not topic) else "no_data",
-                              f"{len(terms)} business definition(s) and {len(rules)} guardrail(s)"
+            waiting = any(not t.approved and t.status not in DECLINED for t in terms)
+            return self._base("get_business_context",
+                              "needs_clarification" if waiting else "ok" if (terms or rules or not topic) else "no_data",
+                              f"{len(terms)} business definition(s), {sum(t.approved for t in terms)} approved, and {len(rules)} guardrail(s)"
                               + (f" about '{topic}'" if topic else "") + (f"; {len(q)} open question(s)." if q else "."),
                               definitions_applied=self._applied([t.term for t in terms]), data=data, questions=q)
         return self._run("get_business_context", {"topic": topic}, go)
+
+    def _waits_over_default(self, t: Term) -> bool:
+        """An unapproved business entry where a Gohvio default exists: Lumi asks instead of using
+        the default (Emily, 13 Dec 2026)."""
+        key = dict_core.term_key(t.term)
+        return (not t.approved and t.status not in DECLINED and key in self.kn.community["default_terms"]
+                and not any(x.approved for x in self.kn.business_entries(t.term)))
+
+    @staticmethod
+    def _dictionary_row(term: Term, layer: str) -> Dict[str, Any]:
+        """One dictionary row. `status` and `approved` are always present.
+
+        `model_dump(exclude_defaults=True)` would drop `status: active`, and a
+        row with no status reads as an ordinary active definition. `approved`
+        is a property, so it is set here rather than taken from the dump.
+        """
+        row = term.model_dump(exclude_defaults=True)
+        row["layer"] = layer
+        row["status"] = term.status
+        row["approved_by"] = term.approved_by
+        row["approved"] = layer == "business" and term.approved
+        return row
 
     # ---------- 2. data dictionary ----------
     def get_data_dictionary(self, term: Optional[str] = None) -> Result:
         def go() -> Result:
             kn = self.kn
+            conflicts = kn.precedence_conflicts()
             if term:
                 r = kn.term(term)
                 if not r:
                     s = kn.suggest(term)
                     return self._base("get_data_dictionary", "no_data",
-                                      f'"{term}" is not defined by this business or the community defaults.',
+                                      f'"{term}" is not defined by this business or in Gohvio\'s standard definitions.',
                                       questions=[f'Did you mean "{s}"?' if s else
                                                  f'How does your business define "{term}"? Add it to definitions.yaml.'])
-                entries = [{"layer": r.layer, **r.term.model_dump(exclude_defaults=True)}]
-            else:
-                biz = {dict_core.term_key(t.term) for t in kn.definitions.terms}
-                entries = [{"layer": "business", **t.model_dump(exclude_defaults=True)} for t in kn.definitions.terms]
-                entries += [{"layer": "community_default", **t.model_dump(exclude_defaults=True)}
-                            for k, t in sorted(kn.community["default_terms"].items()) if k not in biz]
-            return self._base("get_data_dictionary", "ok", f"{len(entries)} term(s).",
-                              definitions_applied=self._applied([e["term"] for e in entries]),
-                              data={"terms": entries}, questions=kn.conflicts())
+                business = kn.business_entries(term)
+                not_applied = [self._dictionary_row(t, "business") for t in business if not t.approved]
+                # Two approved definitions are equals: show both, apply neither.
+                if kn.term_conflict(term):
+                    entries = [self._dictionary_row(t, "business") for t in business if t.approved]
+                    return self._base("get_data_dictionary", "needs_clarification",
+                                      f'"{term}" has {len(entries)} approved definitions. They are equals, so none is applied.',
+                                      definitions_applied=[],
+                                      data={"terms": entries, "not_applied": not_applied,
+                                            "precedence_conflicts": conflicts},
+                                      questions=kn.term_questions(term))
+                # An unapproved business entry is not a definition to use, even when nothing else exists.
+                if r.layer == "business" and not r.term.approved:
+                    declined = r.term.status in DECLINED
+                    return self._base(
+                        "get_data_dictionary", "needs_clarification",
+                        (f'"{r.term.term}" is marked {r.term.status} by this business, so no definition applies '
+                         "and Gohvio's standard definition is not used." if declined else
+                         f'"{r.term.term}" is not approved, so it is not returned as a definition to use.'
+                         + (" Gohvio's standard definition is shown for reference; it is not applied."
+                            if kn.community["default_terms"].get(dict_core.term_key(term)) else "")),
+                        definitions_applied=[],
+                        data={"terms": [], "not_applied": not_applied, "precedence_conflicts": conflicts,
+                              **({"community_default": self._dictionary_row(d, "community_default")}
+                                 if not declined and (d := kn.community["default_terms"].get(dict_core.term_key(term)))
+                                 else {})},
+                        questions=[] if declined else kn.term_questions(term) or [
+                            approve_question(term, bool(kn.community["default_terms"].get(dict_core.term_key(term))))])
+                entries = [self._dictionary_row(r.term, r.layer)]
+                if r.layer == "community_default":
+                    summary = (f'Using Gohvio\'s standard definition of "{r.term.term}": your business has not '
+                               "defined it. Add it to definitions.yaml to use your own.")
+                else:
+                    summary = f'1 approved definition: "{r.term.term}" (approved_by: {show(r.term.approved_by)}).'
+                return self._base("get_data_dictionary", "ok", summary,
+                                  definitions_applied=self._applied([r.term.term]),
+                                  data={"terms": entries, "not_applied": not_applied,
+                                        "precedence_conflicts": conflicts},
+                                  questions=kn.term_questions(term))
+            written = {dict_core.term_key(t.term) for t in kn.definitions.terms}
+            entries = [self._dictionary_row(t, "business") for t in kn.definitions.terms if t.approved]
+            not_applied = [self._dictionary_row(t, "business") for t in kn.definitions.terms if not t.approved]
+            defaults = [self._dictionary_row(t, "community_default")
+                        for k, t in sorted(kn.community["default_terms"].items()) if k not in written]
+            # Shown for reference only: the business wrote these terms but has not approved them.
+            waits = {dict_core.term_key(t.term) for t in kn.definitions.terms if self._waits_over_default(t)}
+            reference = [self._dictionary_row(t, "community_default")
+                         for k, t in sorted(kn.community["default_terms"].items()) if k in waits]
+            waiting = [t for t in kn.definitions.terms if not t.approved and t.status not in DECLINED]
+            summary = (f"{len(entries)} approved business term(s); {len(defaults)} Gohvio standard definition(s) in use for "
+                       "terms your business has not defined.")
+            if not_applied:
+                summary += f" {len(not_applied)} business term(s) are not approved and are not applied."
+            return self._base("get_data_dictionary", "needs_clarification" if waiting else "ok", summary,
+                              definitions_applied=self._applied([e["term"] for e in entries + defaults]),
+                              data={"terms": entries + defaults, "not_applied": not_applied,
+                                    "community_default": reference, "precedence_conflicts": conflicts},
+                              questions=kn.conflicts())
         return self._run("get_data_dictionary", {"term": term}, go)
 
     # ---------- 3. connected sources ----------
     def get_connected_sources(self) -> Result:
         def go() -> Result:
-            c = self.inst.connected()
-            ready = [x["system"] for x in c if x.get("credential_found")]
-            return self._base("get_connected_sources", "ok",
-                              f"CRM connections ready: {', '.join(ready) or 'none'}. Files in the allowed folders and "
-                              "records you pass in are always available.", data={"sources": c})
+            c = self.inst.connected(check=True)
+            bits = []
+            failed = False
+            for x in c:
+                if x["system"] not in ("hubspot", "salesforce"):
+                    continue
+                chk = dict(x["read_check"], detail=x["read_check"]["detail"].rstrip("."))
+                if chk["status"] == "ready":
+                    bits.append(f"{x['system']}: ready ({chk['detail']})")
+                elif chk["status"] == "not_ready":
+                    failed = True
+                    bits.append(f"{x['system']}: not ready ({chk['detail']})")
+                else:
+                    bits.append(f"{x['system']}: unverified ({chk['detail']})")
+            return self._base("get_connected_sources", "partial" if failed else "ok",
+                              "CRM: " + "; ".join(bits) + ". A source is ready only after a read check succeeds. "
+                              "Files in the allowed folders and records you pass in are always available.",
+                              data={"sources": c})
         return self._run("get_connected_sources", {}, go)
 
     # ---------- 4. identify discrepancies ----------
@@ -247,12 +348,22 @@ class LumiEngine:
                                   questions=[f'Did you mean "{s}"?' if s else f'How does your business define "{term}"? '
                                              "Add it, with a compute block, to definitions.yaml."])
             t = r.term
+            if t.status in DECLINED:  # the business said this term does not apply: nothing to ask
+                return self._base("reconcile_metrics", "needs_clarification",
+                                  f'"{t.term}" is marked {t.status} by this business; nothing was calculated.')
+            if t.status == "proposed":
+                return self._base("reconcile_metrics", "needs_clarification",
+                                  f'"{t.term}" is proposed in this business; nothing was calculated.',
+                                  questions=[approve_question(t.term, dict_core.term_key(t.term) in kn.community["default_terms"],
+                                                              proposed=True, has_value=has_approver_value(t.approved_by))])
             conflict = kn.term_conflict(t.term)
-            if conflict or t.status != "active" or t.compute is None:
+            if conflict or not t.approved or t.compute is None:
                 why = "has conflicting definitions" if conflict else \
-                    "is not approved" if t.status != "active" else "has no compute block"
+                    "is not approved (no approver)" if not t.approved else "has no compute block"
                 return self._base("reconcile_metrics", "needs_clarification", f'"{t.term}" {why}; nothing was calculated.',
-                                  questions=[conflict or f'Approve "{t.term}" and give it a compute block (object, '
+                                  questions=[conflict or (approve_question(t.term, dict_core.term_key(t.term)
+                                                                           in kn.community["default_terms"])
+                                                          if not t.approved else '') or f'Give "{t.term}" a compute block (object, '
                                              "aggregate, measure, filters, date_field)."])
             if any(s.object != t.compute.object for s in sources):
                 raise ConnectorError("INVALID_INPUT", f'"{t.term}" is computed on {t.compute.object} records.',
@@ -275,7 +386,7 @@ class LumiEngine:
                 summary += f". Gap {gap:+,.2f} ({calcs[1].source} minus {calcs[0].source})."
             q = [n for n in notes if "currenc" in n]
             return self._base("reconcile_metrics", "needs_clarification" if q else "partial" if notes else "ok",
-                              f"{t.term} ({metrics.describe(t.compute)}): {summary}", questions=q,
+                              f'{t.term}, approved_by {show(t.approved_by)} ({metrics.describe(t.compute)}): {summary}', questions=q + kn.term_questions(t.term),
                               untrusted_content=[f for x in tables for f in scan_untrusted(x.frame, x.name)],
                               sources=[self._used(x) for x in tables], period=period,
                               definitions_applied=self._applied([term], business_only=True), calculations=calcs,
@@ -293,7 +404,7 @@ class LumiEngine:
         key = c.pair.get("key")
         if not key:
             return [], [], ["No shared key between the sources, so the gap is not explained record by record."]
-        norm = disc.xf._norm_value
+        norm = disc.xf.norm_value
         inc_a = {norm(v) for v in subs[0].frame[key["column_a"]]} - {None}
         inc_b = {norm(v) for v in subs[1].frame[key["column_b"]]} - {None}
         measure = t.compute.measure
@@ -447,11 +558,12 @@ class LumiEngine:
     def draft_workflow(self, wf: WorkflowInput) -> Result:
         def go() -> Result:
             spec, checks = workflows.draft(wf, self.kn, self.inst.connected())
-            return self._base("draft_workflow", "needs_clarification" if checks else "ok",
-                              f"Draft workflow '{spec.name}': {len(checks)} issue(s) to resolve. "
+            blocking = [c for c in checks if c.cause != "CONFLICT_NOTE"]  # notes are shown, never block
+            return self._base("draft_workflow", "needs_clarification" if blocking else "ok",
+                              f"Draft workflow '{spec.name}': {len(blocking)} issue(s) to resolve. "
                               "Draft only; not scheduled or activated.",
                               findings=checks, questions=[c.title for c in checks],
                               definitions_applied=self._applied(list(wf.terms)), data={"workflow": spec.model_dump()},
                               approval=Approval(required=True, note="Draft only; activation needs human approval and "
-                                                                    "is not possible in v0.1. " + NOTHING_CHANGED))
+                                                                    "is not possible in this server. " + NOTHING_CHANGED))
         return self._run("draft_workflow", {"workflow": wf.model_dump()}, go)

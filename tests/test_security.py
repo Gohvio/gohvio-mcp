@@ -26,15 +26,102 @@ def test_config_has_no_place_for_a_credential_value(home, bad):
         Instance(home)
 
 
+def _hubspot_factory(token: str, status: int):
+    import httpx
+    from gohvio_connectors.hubspot import HubSpot
+    seen = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append((req.method, req.url.path, req.headers.get("authorization")))
+        return httpx.Response(status, json={"results": []})
+
+    def factory(system: str):
+        assert system == "hubspot"
+        return HubSpot(token, transport=httpx.MockTransport(handler))
+
+    return factory, seen
+
+
 def test_credentials_come_from_env_and_are_never_returned(home, monkeypatch):
-    monkeypatch.setenv("GOHVIO_HUBSPOT_TOKEN", "pat-secret-value-123")
+    token = "pat-secret-value-123"
+    monkeypatch.setenv("GOHVIO_HUBSPOT_TOKEN", token)
+    (home / "sources.yaml").write_text("hubspot:\n  enabled: true\n  credential: {env: GOHVIO_HUBSPOT_TOKEN}\n")
+    factory, seen = _hubspot_factory(token, 200)
+    from lumi.engine import LumiEngine
+    r = LumiEngine(home, factory).get_connected_sources()
+    blob = r.model_dump_json()
+    assert token not in blob
+    hub = [s for s in r.data["sources"] if s["system"] == "hubspot"][0]
+    assert hub["credential_found"] is True and hub["credential_location"] == "environment variable GOHVIO_HUBSPOT_TOKEN"
+    assert hub["read_check"]["status"] == "ready" and hub["read_check"]["checked"] is True
+    assert seen and seen[0][0] == "GET" and seen[0][2] == f"Bearer {token}"
+    assert "hubspot: ready" in r.summary
+    salesforce = [s for s in r.data["sources"] if s["system"] == "salesforce"][0]
+    assert salesforce["read_check"]["checked"] is False and salesforce["read_check"]["status"] == "unverified"
+
+
+def test_a_failed_read_check_is_not_called_ready(home, monkeypatch):
+    token = "pat-secret-value-123"
+    monkeypatch.setenv("GOHVIO_HUBSPOT_TOKEN", token)
+    (home / "sources.yaml").write_text("hubspot:\n  enabled: true\n  credential: {env: GOHVIO_HUBSPOT_TOKEN}\n")
+    factory, seen = _hubspot_factory(token, 401)
+    from lumi.engine import LumiEngine
+    r = LumiEngine(home, factory).get_connected_sources()
+    assert token not in r.model_dump_json()
+    hub = [s for s in r.data["sources"] if s["system"] == "hubspot"][0]
+    assert seen and seen[0][0] == "GET"
+    assert hub["read_check"]["status"] == "not_ready" and hub["read_check"]["code"] == "PERMISSION_DENIED"
+    assert r.status == "partial" and "hubspot: not ready" in r.summary and "hubspot: ready" not in r.summary
+
+
+def test_without_a_credential_the_crm_is_unverified_and_not_contacted(engine):
+    r = engine.get_connected_sources()
+    for system in ("hubspot", "salesforce"):
+        row = next(s for s in r.data["sources"] if s["system"] == system)
+        assert row["credential_found"] is False
+        label = {"hubspot": "HubSpot", "salesforce": "Salesforce"}[system]
+        assert row["read_check"] == {"status": "unverified", "checked": False, "reachable": None,
+                                      "detail": f"{label} is off in sources.yaml, so this server did not contact it."}
+    assert "unverified" in r.summary and "ready (" not in r.summary and ".)" not in r.summary
+
+
+def test_an_enabled_crm_with_no_credential_names_where_it_looked(home, monkeypatch):
+    monkeypatch.delenv("GOHVIO_HUBSPOT_TOKEN", raising=False)
     (home / "sources.yaml").write_text("hubspot:\n  enabled: true\n  credential: {env: GOHVIO_HUBSPOT_TOKEN}\n")
     from lumi.engine import LumiEngine
     r = LumiEngine(home).get_connected_sources()
-    blob = r.model_dump_json()
-    assert "pat-secret-value-123" not in blob
-    hub = [s for s in r.data["sources"] if s["system"] == "hubspot"][0]
-    assert hub["credential_found"] is True and hub["credential_location"] == "environment variable GOHVIO_HUBSPOT_TOKEN"
+    hub = next(s for s in r.data["sources"] if s["system"] == "hubspot")
+    assert hub["read_check"]["detail"] == ("No credential found at environment variable GOHVIO_HUBSPOT_TOKEN, "
+                                           "so this server did not contact HubSpot.")
+
+
+def test_a_non_json_page_is_a_source_error_not_internal(home, monkeypatch):
+    import httpx
+    from gohvio_connectors.hubspot import HubSpot
+    monkeypatch.setenv("GOHVIO_HUBSPOT_TOKEN", "pat-x")
+    (home / "sources.yaml").write_text("hubspot:\n  enabled: true\n  credential: {env: GOHVIO_HUBSPOT_TOKEN}\n")
+    sso = httpx.MockTransport(lambda req: httpx.Response(200, text="<html>Sign in to your proxy</html>"))
+    from lumi.engine import LumiEngine
+    r = LumiEngine(home, lambda system: HubSpot("pat-x", transport=sso)).get_connected_sources()
+    hub = next(s for s in r.data["sources"] if s["system"] == "hubspot")
+    assert r.status == "partial" and hub["read_check"]["status"] == "not_ready"
+    assert hub["read_check"]["code"] == "SOURCE_ERROR"
+
+
+def test_only_get_connected_sources_contacts_the_crm(home, monkeypatch):
+    from lumi.contracts import SourceRef, WorkflowInput
+    token = "pat-secret-value-123"
+    monkeypatch.setenv("GOHVIO_HUBSPOT_TOKEN", token)
+    (home / "sources.yaml").write_text("hubspot:\n  enabled: true\n  credential: {env: GOHVIO_HUBSPOT_TOKEN}\n")
+    factory, seen = _hubspot_factory(token, 200)
+    from lumi.engine import LumiEngine
+    e = LumiEngine(home, factory)
+    r = e.draft_workflow(WorkflowInput(name="Weekly check", objective="Find gaps weekly", kind="discrepancy_check", terms=[],
+                                       sources=[SourceRef(system="hubspot", object="account"),
+                                                SourceRef(system="file", object="account", path="x.csv")]))
+    assert seen == []
+    assert any("hubspot is configured but unverified" in q for q in r.questions)
+    assert not any("not connected" in q for q in r.questions)
 
 
 def test_files_outside_the_installation_are_refused(engine):
@@ -80,7 +167,8 @@ def test_unknown_keys_in_business_rules_are_refused_in_plain_words(home):
     # Fixing the file is picked up without a restart.
     d["terms"][0].pop("override_safety")
     (home / "business/definitions.yaml").write_text(yaml.safe_dump(d))
-    assert e.get_business_context().status == "ok"
+    fixed = e.get_business_context()  # the demo's "Qualified pipeline" has no approver, so Lumi asks
+    assert fixed.error is None and fixed.status == "needs_clarification"
 
 
 def test_invalid_yaml_names_the_line(home):

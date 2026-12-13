@@ -15,6 +15,9 @@ on:
 permissions:
   contents: read
 
+env:
+  TIKTOKEN_CACHE_DIR: /home/runner/.cache/tiktoken   # absolute: tiktoken does not expand ~
+
 jobs:
   checks:
     runs-on: ubuntu-latest
@@ -22,6 +25,27 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0   # the secret scan reads every commit, not just the last
+
+      # The README command, before setup-python. That action's Python already has
+      # ensurepip, which would hide a machine where python -m venv cannot run.
+      # This lives in the checks job because the branch ruleset requires that check.
+      - name: Install from the README with no venv module
+        run: |
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          ver="$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
+          sudo apt-get update
+          sudo apt-get remove -y python3-venv "python${ver}-venv"
+          if python3 -m venv /tmp/venv-should-fail; then
+            echo "python3 -m venv still works after removing python${ver}-venv"
+            exit 1
+          fi
+          rm -rf /tmp/venv-should-fail
+          bash scripts/bootstrap.sh
+          .venv/bin/gohvio-lumi-mcp --help
+          .venv/bin/python scripts/make_demo.py
+          .venv/bin/python -c 'import gohvio_mcp, lumi, gohvio_connectors'
+          rm -rf .venv
 
       - name: Secret scan, full history (gitleaks 8.18.4)
         run: |
@@ -33,6 +57,12 @@ jobs:
           python-version: '3.11'
           cache: pip
           cache-dependency-path: pyproject.toml
+
+      - name: Cache the tiktoken encoding
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/.cache/tiktoken
+          key: tiktoken-cl100k_base
 
       - name: Install
         run: |
@@ -46,6 +76,9 @@ jobs:
       - name: Tests (pytest)
         run: .venv/bin/python -m pytest -q -p no:warnings
 
+      - name: Record tool-list and call token cost
+        run: .venv/bin/python scripts/measure_tokens.py
+
       - name: Verification skill, every journey (verify-lumi-mcp, pstack method)
         run: |
           .claude/skills/verify-lumi-mcp/verify.sh doctor
@@ -57,3 +90,22 @@ jobs:
 
       - name: Second MCP client (MCP Inspector CLI)
         run: scripts/check_inspector.sh "$RUNNER_TEMP/inspector"
+
+  # Homebrew's newest supported Python. The upper bound in pyproject.toml is
+  # <3.15, so this is the newest version a README install can pick.
+  python-3-14:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install with binary wheels only (a source build means 3.14 is not really supported)
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -q --only-binary=pandas,numpy -e ".[dev]"
+          .venv/bin/python scripts/make_demo.py
+      - name: Tests (pytest)
+        run: .venv/bin/python -m pytest -q -p no:warnings

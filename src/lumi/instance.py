@@ -150,15 +150,53 @@ class Instance:
             return from_records(ref.records or [], ref.object, ref.label or "records")
         raise ConnectorError("INVALID_INPUT", f"Unknown system {ref.system}.", "Use hubspot, salesforce, file or records.")
 
-    def connected(self) -> List[Dict[str, Any]]:
+    def _read_check(self, system: str, enabled: bool, found: bool, check: bool = True,
+                    location: str = "") -> Dict[str, Any]:
+        """Contact the CRM with the connector's read-only ping, or say the check did not happen.
+
+        `ready` is only returned after `ping()` succeeds. A credential's presence is not a check.
+        """
+        label = {"hubspot": "HubSpot", "salesforce": "Salesforce"}.get(system, system)
+        if not enabled:
+            return {"status": "unverified", "checked": False, "reachable": None,
+                    "detail": f"{label} is off in sources.yaml, so this server did not contact it."}
+        if not found:
+            where = location if location and location != "not configured" else "sources.yaml (none is set)"
+            return {"status": "unverified", "checked": False, "reachable": None,
+                    "detail": f"No credential found at {where}, so this server did not contact {label}."}
+        if not check:
+            return {"status": "unverified", "checked": False, "reachable": None,
+                    "detail": "A credential is configured but access was not checked here. "
+                              "get_connected_sources runs the read check."}
+        try:
+            conn = self._connector(system)
+        except ConnectorError as e:
+            return {"status": "unverified", "checked": False, "reachable": None,
+                    "detail": e.message, "code": e.code}
+        try:
+            conn.ping()
+        except ConnectorError as e:
+            return {"status": "not_ready", "checked": True, "reachable": False,
+                    "detail": e.message, "code": e.code}
+        else:
+            return {"status": "ready", "checked": True, "reachable": True,
+                    "detail": "Read check succeeded (GET only). Whether this credential can write is not visible "
+                              "to this server; use a read-only credential at the CRM."}
+        finally:
+            conn.close()
+
+    def connected(self, check: bool = False) -> List[Dict[str, Any]]:
+        """Which sources are configured. Only `check=True` contacts the CRM (get_connected_sources)."""
         out = []
         for system, c in (("hubspot", self.sources.hubspot), ("salesforce", self.sources.salesforce)):
             spec = c.credential.model_dump(exclude_none=True) if c.credential else None
             found = bool(credentials.resolve(spec, self.cfg.instance_id, system)) if c.enabled else False
             out.append({"system": system, "enabled": c.enabled, "credential_location": credentials.describe(spec),
-                        "credential_found": found, "objects": ["account", "contact", "deal"],
+                        "credential_found": found, "read_check": self._read_check(system, c.enabled, found, check, credentials.describe(spec)),
+                        "objects": ["account", "contact", "deal"],
                         "access": "read only (enforced in code: GET requests only)",
-                        "crm_side_permissions": "not verified by this server: use a read-only credential",
+                        "crm_side_permissions": "a successful read check does not show write permission; "
+                                                "use a read-only credential at the CRM",
                         "last_pulled": {o: self._cache[(system, o)][1].pulled_at
                                         for (s, o) in self._cache if s == system}})
         out.append({"system": "file", "enabled": True, "allowed_paths": [str(p) for p in self.allowed_roots()],

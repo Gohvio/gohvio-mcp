@@ -1,4 +1,4 @@
-# Architecture, v0.1
+# Architecture
 
 ## 1. Current architecture inventory (what was reused)
 
@@ -18,7 +18,7 @@ The full audit of Gohvio's private application is in Gohvio's internal notes. Wh
 
 Mirroring: `scripts/sync_core.py` copies an explicit file list at a pinned commit and rewrites only the package prefix. `CORE_SOURCE.lock` records source and mirror hashes, and `tests/test_architecture.py` fails if a mirrored file is edited. Gohvio's application remains the single source of truth.
 
-## 2. v0.1 architecture
+## 2. Architecture
 
 ```
 transport      MCP stdio (official Python SDK, protocol 2025-11-25 and 2026-07-28)
@@ -29,7 +29,7 @@ connectors     src/gohvio_connectors  HubSpot, Salesforce, files, handed-in reco
 installation   <home>/             one per business: instance, sources, business rules, audit
 ```
 
-Tests enforce the boundaries: `lumi`, `gohvio_connectors` and `gohvio_core` never import the MCP SDK or any AI vendor SDK. Remote transport later means adding an entry point that serves the same `build()` over Streamable HTTP. That needs auth (OAuth) and per-tenant homes, which v0.1 deliberately does not build.
+Tests enforce the boundaries: `lumi`, `gohvio_connectors` and `gohvio_core` never import the MCP SDK or any AI vendor SDK. Remote transport later means adding an entry point that serves the same `build()` over Streamable HTTP. That needs auth (OAuth) and per-tenant homes, which this server deliberately does not build.
 
 ## 3. Security threat assessment
 
@@ -39,19 +39,19 @@ See [SECURITY.md](../SECURITY.md) and [RESPONSIBILITIES.md](../RESPONSIBILITIES.
 
 - **Layer 1 · Community** (`src/lumi/community`, plus starter playbooks and knowledge from the mirror): methods, starter playbooks, catalogs. Released and versioned (`manifest.yaml`), adopted by upgrading.
 - **Layer 2 · Business** (`<home>/business`): definitions with `compute`, `system_of_record`, mappings, owner, version and approval; guardrails in Gohvio's rule format; playbooks. Unknown keys are refused.
-- **Layer 3 · Runtime** (`lumi.knowledge.Knowledge`): `term()` resolves business first, then a labelled community default. `conflicts()` turns duplicates, unapproved terms and competing systems of record into questions. Safety rules sit above both layers.
+- **Layer 3 · Runtime** (`lumi.knowledge.Knowledge`): `term()` resolves core safety rules > approved business definitions (active and `approved_by` set) > a labelled community default. `precedence_conflicts()` lists every conflict with the layer that won (`winner` is null between equals, which become questions via `conflicts()`). Unapproved definitions are never applied, and are never used as a system of record.
 - **Reproducibility:** every result carries `versions`. The same versions return the same answer (`tests/test_determinism.py`).
 - **Contributions:** see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## 5. MCP specifications
 
-**Tools.** All are annotated `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, and all return the `Result` envelope as structured content (JSON Schema in `outputSchema`).
+**Tools.** All are annotated `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`. Each returns the `Result` envelope as structured content. The text content is the summary, not a second copy of that JSON. `outputSchema` names the envelope once per tool; it does not repeat every nested model. `scripts/measure_tokens.py` fails if the tool list or a typical call grows sharply.
 
 | Tool | Input | Notes |
 |---|---|---|
 | `get_business_context` | `topic?` | Definitions, guardrails, methods, precedence, safety rules, open questions |
 | `get_data_dictionary` | `term?` | Business terms plus labelled community defaults |
-| `get_connected_sources` | — | Credential *presence* and location, never value |
+| `get_connected_sources` | — | Credential presence and location, never the value. Ready only after a read-only ping; otherwise unverified |
 | `identify_discrepancies` | `source_a`, `source_b`, `offset?` | Up to 200 findings per page. Stable IDs. Cause classified in code |
 | `reconcile_metrics` | `term`, `sources[]`, `period?` | Needs a business definition with `compute`; otherwise `needs_clarification` |
 | `investigate_discrepancy` | `discrepancy_id`, `source_a`, `source_b` | Stateless: recomputes, then finds the ID |
@@ -71,7 +71,7 @@ See [SECURITY.md](../SECURITY.md) and [RESPONSIBILITIES.md](../RESPONSIBILITIES.
 - `gohvio://knowledge`
 - `gohvio://mappings/{system}`
 
-Stored findings are not a resource in v0.1. The server is stateless, so findings are recomputed from current data.
+Stored findings are not a resource. The server is stateless, so findings are recomputed from current data.
 
 **Prompts:**
 - `arr_reconciliation`
@@ -104,7 +104,7 @@ Each tells the client to fetch the business's definition first and never substit
 
 ## 7. Testing and verification
 
-- `pytest` (54 tests) covers:
+- `pytest` covers:
   - golden planted results;
   - determinism over three runs;
   - connector requests being GET only;
@@ -119,10 +119,10 @@ Each tells the client to fetch the business's definition first and never substit
 
 ## 8. Risks, open questions, dependencies
 
-- **CRM-side read-only cannot be verified by the server.** The design relies on the business granting read-only credentials. `get_connected_sources` says this plainly.
+- **CRM-side write permission cannot be verified by the server.** `get_connected_sources` does a read-only ping before it says ready, and says unverified when it has not contacted the CRM. A successful GET still does not show whether the credential can write. The business must grant a read-only credential.
 - **Live CRM behaviour is unverified.** Connector tests use recorded responses. A sandbox run is the next proof.
-- **The engine is borrowed through private helpers.** `discrepancies.py` raises `cross_file.SAMPLE_ROWS` under a lock and calls `_index_by_key`, `_norm_value`, `_to_number`, `_date_series`. Upstream follow-up: add a `sample_rows` parameter and public helpers in Gohvio's engine, then re-sync.
+- **The engine is used through its public API.** `discrepancies.py` passes `sample_rows` and does not call private helpers or write engine state. The mirror is still a copy, refreshed with `scripts/sync_core.py`.
 - **The mirror is a copy.** It must be re-synced when Gohvio's engine changes. The lock makes drift visible but does not prevent it. Long-term, extract the engine into a package both repos depend on.
 - **Personal data:** contact records include names and emails, and they flow to the user's own AI client. That is the business's choice, but it should be stated in their own privacy notices.
 - **Prompt injection** is flagged and contained (no actions exist), not eliminated. A client that also holds write tools for other systems needs its own controls.
-- **Dependencies:** `mcp>=2.3,<3`, pandas<3 (same bound as Gohvio), Python ≥ 3.10.
+- **Dependencies:** `mcp>=2.3,<3`, pandas<3 (same bound as Gohvio), Python 3.10 to 3.14 (pandas has no 3.15 wheels yet).
