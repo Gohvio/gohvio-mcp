@@ -57,8 +57,9 @@ def build(home: Path, connector_factory: Optional[Callable[[str], Any]] = None) 
 
     @mcp.tool(annotations=READ_ONLY)
     async def get_connected_sources() -> Result:
-        """Which business systems this installation can read (HubSpot, Salesforce, files, records you pass in),
-        whether a credential is present (never its value), and the access level (read only)."""
+        """Which business systems this installation can read (HubSpot, Salesforce, files, records you pass in).
+        A CRM is ready only after a read-only check succeeds. A credential's presence is reported, never its value.
+        With no credential the source is unverified and the CRM is not contacted."""
         return await run(engine.get_connected_sources)
 
     @mcp.tool(annotations=READ_ONLY_EXTERNAL)

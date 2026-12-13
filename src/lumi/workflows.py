@@ -57,8 +57,11 @@ def draft(wf: WorkflowInput, kn: Knowledge, connected: List[Dict[str, Any]]) -> 
     status = {c["system"]: c for c in connected}
     for s in wf.sources:
         c = status.get(s.system, {})
-        if s.system in ("hubspot", "salesforce") and not (c.get("enabled") and c.get("credential_found")):
-            fail("NOT_CONNECTED", f"{s.system} is not connected in this installation.")
+        if s.system in ("hubspot", "salesforce"):
+            chk = c.get("read_check") or {}
+            if chk.get("status") != "ready":
+                fail("NOT_CONNECTED", f"{s.system} is not connected ({chk.get('status', 'unverified')}): "
+                                      f"{chk.get('detail') or 'no read check has succeeded'}.")
         if s.system == "records":
             fail("RECORDS_SOURCE", "A recurring workflow cannot depend on records pasted in once; "
                                    "use a connected system or a file location.")

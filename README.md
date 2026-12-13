@@ -25,7 +25,7 @@ Claude · ChatGPT · any MCP client
 |---|---|
 | `get_business_context` | Lists your approved definitions and guardrails, Gohvio's methods, and any conflicts you need to resolve. |
 | `get_data_dictionary` | Shows each KPI and definition with its calculation, owner, field mappings, version and approval. |
-| `get_connected_sources` | Shows what this installation can read. A credential's presence is reported, never its value. |
+| `get_connected_sources` | Shows what this installation can read. A CRM is ready only after a read-only check succeeds. With no credential it says unverified and does not contact the CRM. A credential's presence is reported, never its value. |
 | `identify_discrepancies` | Compares two sources record by record. Reports records missing on either side and field conflicts, each with a stable ID and a cause classified in code. |
 | `reconcile_metrics` | Computes one metric in each source with your definition and explains the gap with records. |
 | `investigate_discrepancy` | For one discrepancy: both records, the likely cause, your system of record, related guardrail failures. |

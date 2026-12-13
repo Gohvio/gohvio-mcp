@@ -252,10 +252,23 @@ class LumiEngine:
     def get_connected_sources(self) -> Result:
         def go() -> Result:
             c = self.inst.connected()
-            ready = [x["system"] for x in c if x.get("credential_found")]
-            return self._base("get_connected_sources", "ok",
-                              f"CRM connections ready: {', '.join(ready) or 'none'}. Files in the allowed folders and "
-                              "records you pass in are always available.", data={"sources": c})
+            bits = []
+            failed = False
+            for x in c:
+                if x["system"] not in ("hubspot", "salesforce"):
+                    continue
+                chk = x["read_check"]
+                if chk["status"] == "ready":
+                    bits.append(f"{x['system']}: ready ({chk['detail']})")
+                elif chk["status"] == "not_ready":
+                    failed = True
+                    bits.append(f"{x['system']}: not ready ({chk['detail']})")
+                else:
+                    bits.append(f"{x['system']}: unverified ({chk['detail']})")
+            return self._base("get_connected_sources", "partial" if failed else "ok",
+                              "CRM: " + "; ".join(bits) + ". A source is ready only after a read check succeeds. "
+                              "Files in the allowed folders and records you pass in are always available.",
+                              data={"sources": c})
         return self._run("get_connected_sources", {}, go)
 
     # ---------- 4. identify discrepancies ----------

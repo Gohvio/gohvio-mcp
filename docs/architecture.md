@@ -51,7 +51,7 @@ See [SECURITY.md](../SECURITY.md) and [RESPONSIBILITIES.md](../RESPONSIBILITIES.
 |---|---|---|
 | `get_business_context` | `topic?` | Definitions, guardrails, methods, precedence, safety rules, open questions |
 | `get_data_dictionary` | `term?` | Business terms plus labelled community defaults |
-| `get_connected_sources` | — | Credential *presence* and location, never value |
+| `get_connected_sources` | — | Credential presence and location, never the value. Ready only after a read-only ping; otherwise unverified |
 | `identify_discrepancies` | `source_a`, `source_b`, `offset?` | Up to 200 findings per page. Stable IDs. Cause classified in code |
 | `reconcile_metrics` | `term`, `sources[]`, `period?` | Needs a business definition with `compute`; otherwise `needs_clarification` |
 | `investigate_discrepancy` | `discrepancy_id`, `source_a`, `source_b` | Stateless: recomputes, then finds the ID |
@@ -119,7 +119,7 @@ Each tells the client to fetch the business's definition first and never substit
 
 ## 8. Risks, open questions, dependencies
 
-- **CRM-side read-only cannot be verified by the server.** The design relies on the business granting read-only credentials. `get_connected_sources` says this plainly.
+- **CRM-side write permission cannot be verified by the server.** `get_connected_sources` does a read-only ping before it says ready, and says unverified when it has not contacted the CRM. A successful GET still does not show whether the credential can write. The business must grant a read-only credential.
 - **Live CRM behaviour is unverified.** Connector tests use recorded responses. A sandbox run is the next proof.
 - **The engine is borrowed through private helpers.** `discrepancies.py` raises `cross_file.SAMPLE_ROWS` under a lock and calls `_index_by_key`, `_norm_value`, `_to_number`, `_date_series`. Upstream follow-up: add a `sample_rows` parameter and public helpers in Gohvio's engine, then re-sync.
 - **The mirror is a copy.** It must be re-synced when Gohvio's engine changes. The lock makes drift visible but does not prevent it. Long-term, extract the engine into a package both repos depend on.

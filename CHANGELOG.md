@@ -3,6 +3,7 @@
 ## Unreleased
 
 - A one-term `get_data_dictionary` lookup no longer returns an unapproved definition as the definition to use. The result is `needs_clarification`, `terms` is empty, and the draft is under `not_applied` with `approved: false`.
+- `get_connected_sources` calls the CRM with a read-only ping before saying a connection is ready. With no credential it says the source is unverified and that the CRM was not contacted.
 
 ## 0.2.0 (4 Dec 2026)
 
