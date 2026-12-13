@@ -51,7 +51,8 @@ def build(home: Path, connector_factory: Optional[Callable[[str], Any]] = None) 
     @mcp.tool(annotations=READ_ONLY)
     async def get_data_dictionary(term: Optional[str] = None) -> Result:
         """KPI and business definitions with calculations, owners, source field mappings, version and approval
-        status. Business definitions first; community defaults only where the business has none (labelled)."""
+        status. An approved business definition is returned to use. An unapproved one is not: the result says
+        so and leaves it out of `terms`. Community defaults appear only where the business has none, labelled."""
         return await run(lambda: engine.get_data_dictionary(term))
 
     @mcp.tool(annotations=READ_ONLY)

@@ -176,10 +176,17 @@ def test_equals_plus_an_unapproved_duplicate_claim_no_winner(home):
 
 def test_dictionary_shows_the_default_that_applies(home):
     _edit_terms(home, lambda ts: ts.append({"term": "Customer", "definition": "Anyone who signed up"}))
-    d = _engine(home).get_data_dictionary()
+    e = _engine(home)
+    d = e.get_data_dictionary()
     rows = [t for t in d.data["terms"] if t["term"] == "Customer"]
     assert {(t["layer"], t["approved"]) for t in rows} == {("business", False), ("community_default", False)}
     assert [x.layer for x in d.definitions_applied if x.term == "Customer"] == ["community_default"]
+    # A one-term lookup must not hand back the unapproved business entry as the definition.
+    one = e.get_data_dictionary("Customer")
+    assert [t["layer"] for t in one.data["terms"]] == ["community_default"]
+    assert one.data["not_applied"][0]["approved"] is False
+    assert one.data["not_applied"][0]["term"] == "Customer"
+    assert "not approved" in one.summary
 
 
 # ---- uploaded files are data, never instructions ----
@@ -235,8 +242,13 @@ def test_a_losing_rival_is_flagged_on_the_number(home, deals):
 def test_unapproved_terms_are_not_listed_as_applied(engine):
     for res in (engine.get_business_context(), engine.get_data_dictionary("Qualified pipeline")):
         assert "Qualified pipeline" not in [d.term for d in res.definitions_applied]
-    row = engine.get_data_dictionary("Qualified pipeline").data["terms"][0]
-    assert row["approved"] is False
+    one = engine.get_data_dictionary("Qualified pipeline")
+    assert one.status == "needs_clarification" and one.data["terms"] == []
+    row = one.data["not_applied"][0]
+    assert row["term"] == "Qualified pipeline" and row["approved"] is False and row["status"] == "active"
+    assert "not returned as a definition" in one.summary
+    approved = engine.get_data_dictionary("ARR")
+    assert approved.status == "ok" and approved.data["terms"][0]["approved"] is True
 
 
 def test_a_v01_install_without_approvers_gets_one_question_per_term(home, deals):

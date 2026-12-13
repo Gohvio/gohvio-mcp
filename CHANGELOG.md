@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A one-term `get_data_dictionary` lookup no longer returns an unapproved definition as the definition to use. The result is `needs_clarification`, `terms` is empty, and the draft is under `not_applied` with `approved: false`.
+
 ## 0.2.0 (4 Dec 2026)
 
 **Breaking:** a definition is approved only when it is `active` and `approved_by` names someone. Before upgrading, add `approved_by` to every definition in `business/definitions.yaml` that you rely on; otherwise Lumi asks instead of calculating it.

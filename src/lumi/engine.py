@@ -16,7 +16,7 @@ from . import audit, discrepancies as disc, metrics, workflows
 from .contracts import (Action, Approval, Certainty, DefinitionApplied, ErrorInfo, Finding, Period, Result,
                         RootCause, SourceRef, SourceUsed, Versions, WorkflowInput)
 from .instance import Instance, InstanceError
-from .knowledge import Knowledge, KnowledgeError, load as load_knowledge, _community
+from .knowledge import Knowledge, KnowledgeError, Term, load as load_knowledge, _community
 from .safety import NOTHING_CHANGED, SAFETY_RULES, clip, scan_untrusted
 
 VERSION = "0.2.0"
@@ -161,7 +161,7 @@ class LumiEngine:
                                "Gohvio defaults: community methods and starter playbooks"],
                 "precedence_conflicts": kn.precedence_conflicts(),
                 "safety_rules": SAFETY_RULES,
-                "definitions": [t.model_dump(exclude_defaults=True) for t in terms],
+                "definitions": [self._dictionary_row(t, "business") for t in terms],
                 "guardrails": [r.model_dump(exclude_none=True) for r in rules],
                 "business_playbooks": sorted(kn.playbooks),
                 "community_methods": methods,
@@ -173,10 +173,26 @@ class LumiEngine:
                               definitions_applied=self._applied([t.term for t in terms]), data=data, questions=q)
         return self._run("get_business_context", {"topic": topic}, go)
 
+    @staticmethod
+    def _dictionary_row(term: Term, layer: str) -> Dict[str, Any]:
+        """One dictionary row. `status` and `approved` are always present.
+
+        `model_dump(exclude_defaults=True)` would drop `status: active`, and a
+        row with no status reads as an ordinary active definition. `approved`
+        is a property, so it is set here rather than taken from the dump.
+        """
+        row = term.model_dump(exclude_defaults=True)
+        row["layer"] = layer
+        row["status"] = term.status
+        row["approved_by"] = term.approved_by
+        row["approved"] = layer == "business" and term.approved
+        return row
+
     # ---------- 2. data dictionary ----------
     def get_data_dictionary(self, term: Optional[str] = None) -> Result:
         def go() -> Result:
             kn = self.kn
+            conflicts = kn.precedence_conflicts()
             if term:
                 r = kn.term(term)
                 if not r:
@@ -185,18 +201,50 @@ class LumiEngine:
                                       f'"{term}" is not defined by this business or the community defaults.',
                                       questions=[f'Did you mean "{s}"?' if s else
                                                  f'How does your business define "{term}"? Add it to definitions.yaml.'])
-                shown = [t for t in kn.business_entries(term) if t.approved] if kn.term_conflict(term) else [r.term]
-                entries = [{"layer": r.layer, "approved": r.layer == "business" and t.approved,
-                            **t.model_dump(exclude_defaults=True)} for t in shown]
-            else:
-                biz = {dict_core.term_key(t.term) for t in kn.definitions.terms if t.approved}
-                entries = [{"layer": "business", "approved": t.approved, **t.model_dump(exclude_defaults=True)}
-                           for t in kn.definitions.terms]
-                entries += [{"layer": "community_default", "approved": False, **t.model_dump(exclude_defaults=True)}
-                            for k, t in sorted(kn.community["default_terms"].items()) if k not in biz]
-            return self._base("get_data_dictionary", "ok", f"{len(entries)} term(s).",
+                business = kn.business_entries(term)
+                not_applied = [self._dictionary_row(t, "business") for t in business if not t.approved]
+                # Two approved definitions are equals: show both, apply neither.
+                if kn.term_conflict(term):
+                    entries = [self._dictionary_row(t, "business") for t in business if t.approved]
+                    return self._base("get_data_dictionary", "needs_clarification",
+                                      f'"{term}" has {len(entries)} approved definitions. They are equals, so none is applied.',
+                                      definitions_applied=[],
+                                      data={"terms": entries, "not_applied": not_applied,
+                                            "precedence_conflicts": conflicts},
+                                      questions=kn.term_questions(term))
+                # An unapproved business entry is not a definition to use, even when nothing else exists.
+                if r.layer == "business" and not r.term.approved:
+                    return self._base(
+                        "get_data_dictionary", "needs_clarification",
+                        f'"{r.term.term}" is not approved, so it is not returned as a definition to use.',
+                        definitions_applied=[],
+                        data={"terms": [], "not_applied": not_applied, "precedence_conflicts": conflicts},
+                        questions=kn.term_questions(term) or [
+                            f'Name an approver for "{term}" in approved_by before using it.'])
+                entries = [self._dictionary_row(r.term, r.layer)]
+                if r.layer == "community_default":
+                    summary = (f'"{r.term.term}" has no approved business definition. '
+                               "The Gohvio default is shown, labelled community_default.")
+                    if not_applied:
+                        summary += " The business entry is not approved and is not a definition to use."
+                else:
+                    summary = f'1 approved definition: "{r.term.term}".'
+                return self._base("get_data_dictionary", "ok", summary,
+                                  definitions_applied=self._applied([r.term.term]),
+                                  data={"terms": entries, "not_applied": not_applied,
+                                        "precedence_conflicts": conflicts},
+                                  questions=kn.term_questions(term))
+            biz = {dict_core.term_key(t.term) for t in kn.definitions.terms if t.approved}
+            entries = [self._dictionary_row(t, "business") for t in kn.definitions.terms]
+            entries += [self._dictionary_row(t, "community_default")
+                        for k, t in sorted(kn.community["default_terms"].items()) if k not in biz]
+            unapproved = sum(1 for e in entries if e["layer"] == "business" and not e["approved"])
+            summary = f"{len(entries)} term(s)."
+            if unapproved:
+                summary += f" {unapproved} business term(s) are not approved and are not definitions to use."
+            return self._base("get_data_dictionary", "ok", summary,
                               definitions_applied=self._applied([e["term"] for e in entries]),
-                              data={"terms": entries, "precedence_conflicts": kn.precedence_conflicts()},
+                              data={"terms": entries, "precedence_conflicts": conflicts},
                               questions=kn.conflicts())
         return self._run("get_data_dictionary", {"term": term}, go)
 
