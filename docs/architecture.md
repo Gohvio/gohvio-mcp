@@ -104,7 +104,7 @@ Each tells the client to fetch the business's definition first and never substit
 
 ## 7. Testing and verification
 
-- `pytest` (54 tests) covers:
+- `pytest` covers:
   - golden planted results;
   - determinism over three runs;
   - connector requests being GET only;
