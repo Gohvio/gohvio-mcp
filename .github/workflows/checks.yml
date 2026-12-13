@@ -75,6 +75,9 @@ jobs:
       - name: Tests (pytest)
         run: .venv/bin/python -m pytest -q -p no:warnings
 
+      - name: Record tool-list and call token cost
+        run: .venv/bin/python scripts/measure_tokens.py
+
       - name: Verification skill, every journey (verify-lumi-mcp, pstack method)
         run: |
           .claude/skills/verify-lumi-mcp/verify.sh doctor

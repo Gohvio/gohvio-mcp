@@ -10,11 +10,12 @@ from typing import Any, Callable, List, Optional
 
 import anyio
 from mcp.server.mcpserver import MCPServer
-from mcp_types import ToolAnnotations
+from mcp_types import CallToolResult, TextContent, ToolAnnotations
+from pydantic import BaseModel, ConfigDict
 
 from gohvio_core import knowledge as ops_knowledge
 from gohvio_connectors import files as file_conn, hubspot as hs_conn, salesforce as sf_conn
-from lumi.contracts import Period, Result, SourceRef, WorkflowInput
+from lumi.contracts import Period, Result, SourceRef, Status, WorkflowInput
 from lumi.engine import VERSION, LumiEngine
 from lumi.knowledge import KnowledgeError
 from lumi.safety import SAFETY_RULES
@@ -25,7 +26,31 @@ PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
 INSTRUCTIONS = (
     "Gohvio Lumi gives you this business's own definitions, guardrails and Gohvio's shared methods, and "
     "deterministic checks over its CRM and file data. Rules: " + " ".join(SAFETY_RULES)
+    + " Each tool's text is the summary. The structured result is the full record: status, tool, summary, "
+    "sources, definitions_applied, findings (id, kind, field, key, values, cause, records, money), "
+    "calculations, root_causes, questions, data and error. An unapproved definition is not a definition to use."
 )
+
+
+class PublishedResult(BaseModel):
+    """Envelope advertised on every tool. Nested records stay in the structured result.
+
+    Publishing the full Result schema on each tool repeated the same models eight times.
+    The fields below are the ones a client needs to see; extra fields are allowed and are
+    still returned in structured content.
+    """
+
+    model_config = ConfigDict(extra="allow")
+    status: Status
+    tool: str
+    summary: str
+    questions: List[str] = []
+    data: dict[str, Any] = {}
+    findings: List[dict[str, Any]] = []
+    calculations: List[dict[str, Any]] = []
+    definitions_applied: List[dict[str, Any]] = []
+    sources: List[dict[str, Any]] = []
+    error: Optional[dict[str, Any]] = None
 
 READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
 READ_ONLY_EXTERNAL = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True,
@@ -37,33 +62,39 @@ def build(home: Path, connector_factory: Optional[Callable[[str], Any]] = None) 
     mcp = MCPServer(name="gohvio-lumi", title="Gohvio Lumi", version=VERSION, instructions=INSTRUCTIONS,
                     website_url="https://gohvio.io")
 
-    async def run(fn: Callable[[], Result]) -> Result:
+    def publish(result: Result) -> CallToolResult:
+        # Text is the summary. The same payload is not copied into the text block:
+        # structured content already carries the full result.
+        return CallToolResult(content=[TextContent(type="text", text=result.summary)],
+                              structured_content=result.model_dump(mode="json"))
+
+    async def run(fn: Callable[[], Result]) -> CallToolResult:
         with anyio.fail_after(TOOL_TIMEOUT_S):
-            return await anyio.to_thread.run_sync(fn)
+            return publish(await anyio.to_thread.run_sync(fn))
 
     # ------------------------------ tools ------------------------------
     @mcp.tool(annotations=READ_ONLY)
-    async def get_business_context(topic: Optional[str] = None) -> Result:
+    async def get_business_context(topic: Optional[str] = None) -> PublishedResult:
         """This business's approved definitions and guardrails (optionally about one topic, e.g. "ARR"), Gohvio's
         shared methods, the precedence between them, the safety rules, and any conflicts the business must resolve."""
         return await run(lambda: engine.get_business_context(topic))
 
     @mcp.tool(annotations=READ_ONLY)
-    async def get_data_dictionary(term: Optional[str] = None) -> Result:
+    async def get_data_dictionary(term: Optional[str] = None) -> PublishedResult:
         """KPI and business definitions with calculations, owners, source field mappings, version and approval
         status. An approved business definition is returned to use. An unapproved one is not: the result says
         so and leaves it out of `terms`. Community defaults appear only where the business has none, labelled."""
         return await run(lambda: engine.get_data_dictionary(term))
 
     @mcp.tool(annotations=READ_ONLY)
-    async def get_connected_sources() -> Result:
+    async def get_connected_sources() -> PublishedResult:
         """Which business systems this installation can read (HubSpot, Salesforce, files, records you pass in).
         A CRM is ready only after a read-only check succeeds. A credential's presence is reported, never its value.
         With no credential the source is unverified and the CRM is not contacted."""
         return await run(engine.get_connected_sources)
 
     @mcp.tool(annotations=READ_ONLY_EXTERNAL)
-    async def identify_discrepancies(source_a: SourceRef, source_b: SourceRef, offset: int = 0) -> Result:
+    async def identify_discrepancies(source_a: SourceRef, source_b: SourceRef, offset: int = 0) -> PublishedResult:
         """Compare two sources of the same object (e.g. HubSpot vs Salesforce accounts) record by record: records
         missing on either side and field conflicts, each with a stable ID, evidence and a code-classified cause.
         Sources: {"system": "hubspot"|"salesforce", "object": ...}, {"system": "file", "path": ...}, or
@@ -71,25 +102,25 @@ def build(home: Path, connector_factory: Optional[Callable[[str], Any]] = None) 
         return await run(lambda: engine.identify_discrepancies(source_a, source_b, max(0, offset)))
 
     @mcp.tool(annotations=READ_ONLY_EXTERNAL)
-    async def reconcile_metrics(term: str, sources: List[SourceRef], period: Optional[Period] = None) -> Result:
+    async def reconcile_metrics(term: str, sources: List[SourceRef], period: Optional[Period] = None) -> PublishedResult:
         """Compute one business metric (e.g. ARR) in each source with the business's own approved definition,
         and explain the gap with the records behind it. Asks instead of guessing when the definition is missing."""
         return await run(lambda: engine.reconcile_metrics(term, sources[:4], period))
 
     @mcp.tool(annotations=READ_ONLY_EXTERNAL)
-    async def investigate_discrepancy(discrepancy_id: str, source_a: SourceRef, source_b: SourceRef) -> Result:
+    async def investigate_discrepancy(discrepancy_id: str, source_a: SourceRef, source_b: SourceRef) -> PublishedResult:
         """Evidence for one discrepancy from identify_discrepancies: both records, the likely cause and why, the
         system of record, related guardrail failures, governing definitions and the investigation method."""
         return await run(lambda: engine.investigate_discrepancy(discrepancy_id, source_a, source_b))
 
     @mcp.tool(annotations=READ_ONLY_EXTERNAL)
-    async def propose_resolution(discrepancy_id: str, source_a: SourceRef, source_b: SourceRef) -> Result:
+    async def propose_resolution(discrepancy_id: str, source_a: SourceRef, source_b: SourceRef) -> PublishedResult:
         """A proposed fix for one discrepancy, decided by the business's system of record, with the approver.
         Never executed: nothing is changed in any system."""
         return await run(lambda: engine.propose_resolution(discrepancy_id, source_a, source_b))
 
     @mcp.tool(annotations=READ_ONLY)
-    async def draft_workflow(workflow: WorkflowInput) -> Result:
+    async def draft_workflow(workflow: WorkflowInput) -> PublishedResult:
         """Turn a business objective into a structured workflow specification (trigger, sources, definitions,
         steps, validation, outputs, schedule, failure conditions, approvals, permissions, audit) and validate it
         against the business's definitions and connections. Draft only: never scheduled or activated."""
