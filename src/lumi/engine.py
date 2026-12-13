@@ -248,6 +248,8 @@ class LumiEngine:
                 if r.layer == "community_default":
                     summary = (f'Using Gohvio\'s standard definition of "{r.term.term}": your business has not '
                                "defined it. Add it to definitions.yaml to use your own.")
+                    if r.term.compute is not None:
+                        summary += f" Lumi calculates it as: {r.term.calculation}"
                 else:
                     summary = f'1 approved definition: "{r.term.term}" (approved_by: {show(r.term.approved_by)}).'
                 return self._base("get_data_dictionary", "ok", summary,
@@ -341,7 +343,8 @@ class LumiEngine:
                 raise ConnectorError("INVALID_INPUT", f"Pass one or two sources (got {len(sources)}).",
                                      "Reconcile two sources at a time; run again for a third.")
             r = kn.term(term)
-            if r is None or r.layer != "business":
+            standard = r is not None and r.layer == "community_default" and r.term.compute is not None
+            if r is None or (r.layer != "business" and not standard):
                 s = kn.suggest(term)
                 return self._base("reconcile_metrics", "needs_clarification",
                                   f'This business has not defined "{term}", so it cannot be reconciled.',
@@ -357,7 +360,7 @@ class LumiEngine:
                                   questions=[approve_question(t.term, dict_core.term_key(t.term) in kn.community["default_terms"],
                                                               proposed=True, has_value=has_approver_value(t.approved_by))])
             conflict = kn.term_conflict(t.term)
-            if conflict or not t.approved or t.compute is None:
+            if not standard and (conflict or not t.approved or t.compute is None):
                 why = "has conflicting definitions" if conflict else \
                     "is not approved (no approver)" if not t.approved else "has no compute block"
                 return self._base("reconcile_metrics", "needs_clarification", f'"{t.term}" {why}; nothing was calculated.',
@@ -372,6 +375,12 @@ class LumiEngine:
             calcs, notes, subs = [], [], []
             for tb in tables:
                 calc, n, sub = metrics.compute(tb, t.compute, period, t.term)
+                if standard and calc.records == 0 and len(tb.frame):
+                    # Gohvio's standard filter may not match how this CRM names the stage: no 0 total.
+                    calc.value = None
+                    n.append(f"{tb.name}: no record matches Gohvio's standard definition of {t.term} "
+                             f"({metrics.describe(t.compute)}), so no total is given. If your CRM names that stage "
+                             "differently, add your own definition to definitions.yaml.")
                 calcs.append(calc); notes += n; subs.append(sub)
             findings: List[Finding] = []
             causes: List[Any] = []
@@ -384,12 +393,14 @@ class LumiEngine:
                                 + f" from {c.records} records" for c in calcs)
             if gap is not None:
                 summary += f". Gap {gap:+,.2f} ({calcs[1].source} minus {calcs[0].source})."
-            q = [n for n in notes if "currenc" in n]
+            q = [n for n in notes if "currenc" in n or "no record matches Gohvio" in n]
+            label = (f"{t.term}, Gohvio's standard definition, not approved by your business"
+                     if standard else f"{t.term}, approved_by {show(t.approved_by)}")
             return self._base("reconcile_metrics", "needs_clarification" if q else "partial" if notes else "ok",
-                              f'{t.term}, approved_by {show(t.approved_by)} ({metrics.describe(t.compute)}): {summary}', questions=q + kn.term_questions(t.term),
+                              f'{label} ({metrics.describe(t.compute)}): {summary}', questions=q + kn.term_questions(t.term),
                               untrusted_content=[f for x in tables for f in scan_untrusted(x.frame, x.name)],
                               sources=[self._used(x) for x in tables], period=period,
-                              definitions_applied=self._applied([term], business_only=True), calculations=calcs,
+                              definitions_applied=self._applied([term], business_only=not standard), calculations=calcs,
                               findings=findings, root_causes=causes, certainty=Certainty(not_covered=notes),
                               data={"gap": gap}, versions=self.versions({t.term: t.version}))
         return self._run("reconcile_metrics", {"term": term, "sources": [s.model_dump() for s in sources],

@@ -50,6 +50,12 @@ def draft(wf: WorkflowInput, kn: Knowledge, connected: List[Dict[str, Any]]) -> 
                                                       proposed=True, has_value=has_approver_value(unapproved.approved_by)))
             else:
                 fail("NOT_APPROVED", f'"{name}" is {unapproved.status}, so it is not approved.')
+        elif r.layer != "business" and r.term.compute is not None and wf.kind == "metric_reconciliation":
+            # Gohvio's standard calculation (Emily, 13 Dec 2026): usable, and said every time.
+            defs.append(f"{r.term.term} (Gohvio standard)")
+            checks.append(Finding(id=f"v_NOTE_{len(checks)}", kind="validation", cause="CONFLICT_NOTE",
+                                  title=f'"{name}" uses Gohvio\'s standard definition ({r.term.calculation}) because '
+                                        "your business has not defined it. Add your own to definitions.yaml to change it."))
         elif r.layer != "business":
             fail("COMMUNITY_DEFAULT", f'"{name}" only has Gohvio\'s standard definition; the business has not defined it.')
         elif conflict := kn.term_conflict(name):

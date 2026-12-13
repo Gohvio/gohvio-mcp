@@ -350,6 +350,14 @@ def _community() -> Dict[str, Any]:
                 defaults[dict_core.term_key(t)] = Term(
                     term=t, kind="definition", definition=r.get("description", ""),
                     status="active", departments=[d for d in r.get("departments", [])])
+    # Gohvio's standard calculations: only for standard definitions that describe a number.
+    calcs = _load_yaml(COMMUNITY_DIR / "standard_calculations.yaml").get("terms") or {}
+    for name, extra in calcs.items():
+        key = dict_core.term_key(name)
+        if key not in defaults:
+            raise KnowledgeError(f'standard_calculations.yaml names "{name}", which is not a Gohvio standard definition.')
+        defaults[key] = Term(**{**defaults[key].model_dump(), "kind": "kpi",
+                                "calculation": extra.get("calculation", ""), "compute": extra["compute"]})
     return {"release": str(manifest.get("release", "0")), "manifest": manifest, "methods": methods,
             "playbooks": dp.DEPARTMENT_PLAYBOOKS, "default_terms": defaults}
 

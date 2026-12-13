@@ -4,6 +4,7 @@ release: "2026.12.0"
 license: Apache-2.0
 contents:
   methods: src/lumi/community/methods/*.yaml
+  standard_calculations: src/lumi/community/standard_calculations.yaml (ARR and Customer only)
   starter_playbooks: gohvio_core/guardrails/department_playbooks.py (Gohvio, mirrored)
   catalogs: gohvio_core/guardrails/catalog-*.yaml (Gohvio, mirrored)
   ops_knowledge: gohvio_core/knowledge/ops_knowledge.yaml (sourced, quotes of 15 words or fewer)
