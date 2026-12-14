@@ -15,15 +15,22 @@ Nothing here reads from or writes to a CRM or any other source system.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
 import re
+import tempfile
 import threading
 import time
 import unicodedata
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
+
+try:  # one writer at a time across processes (two apps on one installation); absent on Windows
+    import fcntl
+except ImportError:  # pragma: no cover
+    fcntl = None  # type: ignore[assignment]
 
 import yaml
 from pydantic import ValidationError
@@ -37,7 +44,9 @@ from .safety import looks_like_instruction
 MAX_TEXT = 100_000      # characters accepted in one upload
 MAX_LINES = 500         # lines read from one upload
 MAX_RULES = 200         # chat guardrails kept, drafts and approved together
-MAX_NOT_READ = 30       # lines reported back as not understood
+MAX_NOT_READ = 30       # lines listed back as not understood (all are counted)
+MAX_LINE = 1_000        # characters in one sentence; a longer line is not read (Hulk: regex time)
+MAX_RULE_BYTES = 8_000  # one rule in Gohvio's format, as JSON
 FILE_NAME = "chat_guardrails.json"
 
 OBJECT_WORDS = {
@@ -48,11 +57,12 @@ OBJECT_WORDS = {
 _COMPARE = [  # longest phrases first
     (r"greater than or equal to|at least|no less than|>=|≥|minimum of|min", ">="),
     (r"less than or equal to|at most|no more than|<=|≤|maximum of|max", "<="),
-    (r"greater than|more than|above|over|higher than|>", ">"),
+    (r"greater than|more than|above|over|higher than|exceeds?|>", ">"),
     (r"less than|below|under|lower than|<", "<"),
 ]
 _BLANK = r"(blank|empty|null|missing|left blank|left empty|none)"
-_MODAL = r"(must|should|shall|needs? to|has to|have to|is required to|are required to)"
+_MODAL = r"(must|should|shall|needs? to|has to|have to|is required to|are required to|cannot|can't|can not|may not)"
+_NEG_MODAL = ("cannot", "can't", "can not", "may not")
 
 
 class ChatGuardrailError(Exception):
@@ -82,6 +92,11 @@ _NOT_A_FIELD = {"or", "and", "that", "which", "no", "not", "in", "of", "minimum"
                 "under", "above", "below", "if", "when", "where", "with", "than", "have", "has", "be", "is", "are"}
 
 
+# approved_by from the chat must name a person, not the AI app or a placeholder (Dr Strange, 14 Dec 2026)
+_NOT_A_PERSON = {"claude", "ai", "assistant", "the_assistant", "chatgpt", "gpt", "gemini", "copilot", "lumi", "me",
+                 "user", "the_user", "owner", "admin", "unknown", "n_a", "na", "none", "approved", "yes"}
+
+
 def _plain_value(v: Any) -> bool:
     """A single value: not a list ("A or B", "A, B") and not a negation ("not Closed Lost")."""
     return not (isinstance(v, str) and (re.search(r",|\bor\b|\band\b", v, re.I) or re.match(r"(not|no)\b", v, re.I)))
@@ -93,6 +108,8 @@ def _value(raw: str) -> Any:
     num = v.replace(",", "").replace("$", "").replace("€", "").replace("£", "").strip()
     if re.fullmatch(r"-?\d+(\.\d+)?", num):
         return float(num) if "." in num else int(num)
+    if v.lower() == "zero":
+        return 0
     if v.lower() in ("true", "yes"):
         return True
     if v.lower() in ("false", "no"):
@@ -136,11 +153,17 @@ def _requirement(field_words: str, rest: str) -> Optional[Dict[str, Any]]:
     if re.fullmatch(_BLANK, body, re.I) or re.fullmatch(rf"(filled in|filled|set|present|provided|populated|given)", body, re.I):
         blank = bool(re.fullmatch(_BLANK, body, re.I))
         return {"column": field, "operator": "is_null" if blank != neg else "is_not_null"}
+    sign = {"positive": (">", 0), "negative": ("<", 0)}.get(body.lower())
+    if sign:
+        return {"column": field, "operator": _NEGATE[sign[0]] if neg else sign[0], "value": sign[1]}
+    if re.match(r"between\b", body, re.I):  # a range is two rules; Lumi does not guess which
+        return None
     for pattern, op in _COMPARE:
         m = re.fullmatch(rf"(?:{pattern})\s+(.+)", body, re.I)
-        if m and not neg:
+        if m:  # "must not exceed 5,000,000" is "at most 5,000,000"
             v = _value(m.group(1))
-            return {"column": field, "operator": op, "value": v} if isinstance(v, (int, float)) else None
+            return {"column": field, "operator": _NEGATE[op] if neg else op, "value": v} \
+                if isinstance(v, (int, float)) and not isinstance(v, bool) else None
     m = re.fullmatch(r"(?:one of|in|either)\s+(.+)", body, re.I)
     if m:
         vals = _split_list(m.group(1))
@@ -149,9 +172,25 @@ def _requirement(field_words: str, rest: str) -> Optional[Dict[str, Any]]:
     if m:
         return {"column": field, "operator": "not_contains" if neg else "contains", "value": _value(m.group(1))}
     m = re.fullmatch(r"(?:equal(?: to)?|=|exactly)?\s*(.+)", body, re.I)
-    if m and m.group(1).strip() and _plain_value(_value(m.group(1))):
-        return {"column": field, "operator": "not_equals" if neg else "equals", "value": _value(m.group(1))}
-    return None
+    if not m or not m.group(1).strip():
+        return None
+    raw = m.group(1).strip()
+    if re.search(r",|\bor\b", raw):  # "US, CA or GB" is a list
+        vals = _split_list(raw)
+        ok = vals and all(_a_value(v) for v in vals)
+        return {"column": field, "operator": "not_in" if neg else "in", "value": vals} if ok else None
+    v = _value(raw)
+    if not _a_value(v) or not _plain_value(v):
+        return None
+    return {"column": field, "operator": "not_equals" if neg else "equals", "value": v}
+
+
+def _a_value(v: Any) -> bool:
+    """A value as a CRM holds it: a number, yes/no, or a name of at most 3 words that starts with a
+    capital or a digit ("Closed Won", "US"). "exceed 5,000,000" or "positive" are not values."""
+    if isinstance(v, (int, float, bool)):
+        return True
+    return isinstance(v, str) and 0 < len(v.split()) <= 3 and (v[0].isupper() or v[0].isdigit())
 
 
 def parse_sentence(line: str) -> Tuple[Optional[Dict[str, Any]], str]:
@@ -178,6 +217,8 @@ def parse_sentence(line: str) -> Tuple[Optional[Dict[str, Any]], str]:
     scope: List[Dict[str, Any]] = []
     if m:
         subject, pred = m.group(1), m.group(3).strip()
+        if m.group(2).lower() in _NEG_MODAL:  # "cannot be blank" = "must not be blank"
+            pred = "not " + pred
         obj, scope, rest_subject = _object_and_scope(subject)
         h = re.match(r"(?:have|has|include)\s+(?:(?:a|an|the)\s+)?(.+)$", pred, re.I)
         nb = re.match(rf"(?:not\s+have|never\s+have|have\s+no)\s+(?:(?:a|an|the)\s+)?{_BLANK}\s+(.+)$", pred, re.I)
@@ -231,6 +272,11 @@ def _structured(text: str) -> Optional[List[Any]]:
     if not s or not (s.startswith(("{", "[", "rules", "version", "-")) or "rule_id:" in s):
         return None
     try:
+        # Anchors and aliases are refused before anything is built (Hulk, 14 Dec 2026): a
+        # few hundred characters of aliases expand into gigabytes.
+        if any(isinstance(ev, yaml.AliasEvent) for ev in yaml.parse(s, Loader=yaml.SafeLoader)):
+            raise ChatGuardrailError("YAML anchors and aliases (& and *) are not supported in guardrails.",
+                                     "Write each rule out in full.")
         data = yaml.safe_load(s)
     except yaml.YAMLError:
         return None
@@ -273,13 +319,23 @@ def parse(text: str) -> Dict[str, Any]:
     lines: List[str] = []
     not_read: List[Dict[str, str]] = []
     flagged: List[Dict[str, str]] = []
+    counts = {"not_read": 0}
 
-    def keep(raw: Dict[str, Any], line: str) -> None:
+    def miss(line: str, why: str) -> None:
+        counts["not_read"] += 1
+        if len(not_read) < MAX_NOT_READ:
+            not_read.append({"line": line[:200], "why": why})
+
+    def keep(raw: Dict[str, Any], line: str, uploaded_id: bool) -> None:
+        if len(json.dumps(raw, default=str)) > MAX_RULE_BYTES:
+            return miss(line, f"longer than {MAX_RULE_BYTES:,} characters as a rule")
+        if uploaded_id and str(raw.get("rule_id", "")).startswith("chat_"):
+            return miss(line, "rule_ids starting with chat_ are Lumi's own; use another")
         if not raw.get("rule_id"):
             raw = {**raw, "rule_id": _rule_id(raw)}
         r, why = _validated(raw)
         if r is None:
-            not_read.append({"line": line[:200], "why": why})
+            miss(line, why)
         elif r.rule_id not in {x.rule_id for x in rules}:
             rules.append(r)
             lines.append(line[:300])
@@ -289,28 +345,40 @@ def parse(text: str) -> Dict[str, Any]:
         for i, raw in enumerate(structured[:MAX_RULES]):
             label = str(raw.get("name") or raw.get("rule_id") or f"rule {i + 1}") if isinstance(raw, dict) else f"rule {i + 1}"
             if not isinstance(raw, dict):
-                not_read.append({"line": label, "why": "not a rule (expected a mapping)"})
+                miss(label, "not a rule (expected a mapping)")
+                continue
+            if len(json.dumps(raw, default=str)) > MAX_RULE_BYTES:
+                miss(_flat(label), f"longer than {MAX_RULE_BYTES:,} characters as a rule")
                 continue
             if looks_like_instruction(json.dumps(raw, default=str)):  # nested text (conditions) too
                 flagged.append({"line": _flat(label)[:200], "note": "Reads like an instruction. Treated as data; not added."})
                 continue
             raw = {k: v for k, v in raw.items() if k not in ("approved_by", "status")}  # approval is never taken from the upload
-            keep({**raw, "description": raw.get("description") or "Added from chat (Gohvio guardrail format)."}, label)
+            keep({**raw, "description": raw.get("description") or "Added from chat (Gohvio guardrail format)."}, label, True)
+        if len(structured) > MAX_RULES:
+            miss(f"rules after {MAX_RULES}", f"only the first {MAX_RULES} rules are read; send the rest separately")
     else:
-        for line in text.splitlines()[:MAX_LINES]:
+        all_lines = text.splitlines()
+        if len(all_lines) > MAX_LINES:
+            miss(f"lines after {MAX_LINES}", f"only the first {MAX_LINES} lines are read; send the rest separately")
+        for line in all_lines[:MAX_LINES]:
             s = re.sub(r"^([-*•·]|\d+[.)])\s+", "", _flat(line))
             if not s or s.endswith(":") or s.startswith("#"):
                 continue
             if looks_like_instruction(s):
                 flagged.append({"line": s[:200], "note": "Reads like an instruction. Treated as data; not added."})
                 continue
+            if len(s) > MAX_LINE:
+                miss(s, f"longer than {MAX_LINE:,} characters; write one rule per line")
+                continue
             raw, why = parse_sentence(s)
             if raw is None:
-                if why and len(not_read) < MAX_NOT_READ:
-                    not_read.append({"line": s[:200], "why": why})
+                if why:
+                    miss(s, why)
                 continue
-            keep(raw, s)
-    return {"rules": rules, "lines": lines, "not_read": not_read, "flagged": flagged}
+            keep(raw, s, False)
+    return {"rules": rules, "lines": lines, "not_read": not_read, "flagged": flagged,
+            "not_read_count": counts["not_read"]}
 
 
 # ------------------------------------------------------------------ store
@@ -374,22 +442,37 @@ class ChatGuardrails:
     def drafts(self) -> List[Dict[str, Any]]:
         return [e for e in self.entries() if isinstance(e, dict) and e.get("status") != "approved"]
 
+    @contextlib.contextmanager
+    def _locked(self) -> Iterator[None]:
+        """Read-modify-write under one lock: threads in this process, and other processes (flock)."""
+        with self._lock:
+            self.dir.mkdir(parents=True, exist_ok=True, mode=0o700)  # an existing folder's mode is left alone
+            if fcntl is None:
+                yield
+                return
+            fd = os.open(self.dir / (FILE_NAME + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                yield
+            finally:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+                os.close(fd)
+
     def _save(self, entries: List[Dict[str, Any]]) -> None:
-        self.dir.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=self.dir, prefix=".chat_guardrails.", suffix=".tmp")  # 0600, unique
         try:
-            os.chmod(self.dir, 0o700)
-        except OSError:
-            pass
-        tmp = self.path.with_suffix(".tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump({"version": 1, "entries": entries}, f, indent=1, default=str)
-        os.replace(tmp, self.path)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump({"version": 1, "entries": entries}, f, indent=1, default=str)
+            os.replace(tmp, self.path)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+            raise
 
     def add(self, parsed: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[str]]:
         """Save new rules as drafts. A rule already saved keeps its status. Returns (entries for these
         rules, rule_ids that were already approved)."""
-        with self._lock:
+        with self._locked():
             entries = self.entries()
             by_id = {e.get("rule_id"): e for e in entries}
             shown, already = [], []
@@ -406,6 +489,7 @@ class ChatGuardrails:
                     by_id[rule.rule_id] = e
                 elif e.get("rule") != rule.model_dump(exclude_none=True):
                     # never replaced without approval: the saved rule stays as it is
+                    parsed["not_read_count"] = parsed.get("not_read_count", 0) + 1
                     parsed["not_read"].append({"line": line[:200], "why": f"a different rule with rule_id "
                                                f"{rule.rule_id} is already saved; remove it first or use a new rule_id"})
                     continue
@@ -417,10 +501,10 @@ class ChatGuardrails:
 
     def approve(self, rule_ids: List[str], approved_by: str) -> Tuple[List[Dict[str, Any]], List[str], List[Dict[str, Any]]]:
         """(newly approved, unknown ids, already approved). An approval is never overwritten."""
-        if not has_approver_value(approved_by):
+        if not has_approver_value(approved_by) or norm_header(approved_by) in _NOT_A_PERSON:
             raise ChatGuardrailError("approved_by is empty or not a name.",
                                      "Ask the user who approves these guardrails and pass that name as approved_by.")
-        with self._lock:
+        with self._locked():
             entries = self.entries()
             by_id = {e.get("rule_id"): e for e in entries}
             done, missing, already = [], [], []
@@ -440,7 +524,7 @@ class ChatGuardrails:
             return done, missing, already
 
     def remove(self, rule_ids: List[str]) -> Tuple[List[str], List[str]]:
-        with self._lock:
+        with self._locked():
             entries = self.entries()
             ids = set(rule_ids)
             kept = [e for e in entries if e.get("rule_id") not in ids]

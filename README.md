@@ -35,7 +35,7 @@ Claude · Cursor · Gemini · VS Code · any local MCP client
 | `approve_guardrails` | Approves drafts you have read, with your name in `approved_by`. From then on Lumi checks them in `identify_discrepancies`, `reconcile_metrics` and `investigate_discrepancy`. |
 | `remove_guardrails` | Removes guardrails added in the chat. It never changes `business/guardrails.yaml`. |
 
-The first eight only read. The three guardrail tools change only Lumi's own saved guardrails, never your CRM or files, so your AI app may ask you before it runs them.
+The first eight only read. The three guardrail tools change only Lumi's own saved guardrails, never your CRM or files. Most AI apps ask you before they run them, depending on your settings.
 
 ### Upload your guardrails in the chat
 
@@ -50,7 +50,7 @@ Contacts should have an email
 
 Lumi reads these in code with a fixed set of patterns: a field that must be filled in, a number limit, one of a list, equals, or contains, for deals, accounts or contacts. "Closed Won deals" or "..., where stage is Closed Won" limits a rule to those records. Gohvio's guardrail YAML is read as is. Lumi shows each rule back with what it understood, lists the lines it could not read, and flags any line that reads like an instruction, which is kept as data and never becomes a rule. No AI model reads your rules.
 
-A rule from the chat is a draft until you approve it. Tell your AI app you approve them and give your name; it calls `approve_guardrails`. Lumi never applies a draft, and never takes `approved_by` from the uploaded text. Once approved, every result lists each guardrail it checked, how many records fail it, who approved it, and a rules fingerprint that changes when your guardrails change.
+A rule from the chat is a draft until you approve it. Tell your AI app you approve them and give your name (not the app's); it calls `approve_guardrails`. An approval is never overwritten. Lumi never applies a draft, and never takes `approved_by` from the uploaded text. Once approved, every result lists each guardrail it checked, how many records fail it, who approved it, and a rules fingerprint that changes when your guardrails change.
 
 Lumi saves chat guardrails in its state folder (`LUMI_STATE_DIR`, or `.lumi` in your installation). Online, they survive a redeploy only on a volume: see step 4 of "Deploy it on Railway". Every answer says where they are kept, and warns you when no volume is set.
 

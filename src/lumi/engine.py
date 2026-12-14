@@ -164,9 +164,9 @@ class LumiEngine:
                     row["not_checked"] = clip(str(res.get("message", "")), 160)
                 else:
                     idx = res.get("violation_indices", [])
-                    keys = t.frame["source_id"] if "source_id" in t.frame.columns else None
                     row.update(failing_records=int(res.get("violations", len(idx))), checked_records=int(len(t.frame)),
-                               examples=[str(keys.loc[i]) if keys is not None else f"record {i + 1}" for i in idx[:3]])
+                               # the record's own ID in its system, so the user can find it there
+                               examples=[disc._meta(t, i, "source_id") or f"row {i + 1}" for i in idx[:3]])
                 out.append(row)
         failures = sum(r.get("failing_records", 0) for r in out)
         ran = [r for r in out if "not_checked" not in r]
@@ -174,7 +174,7 @@ class LumiEngine:
         if not out:
             note = "No guardrails apply to these records."
         else:  # per rule and source: one record failing two rules is two failures
-            note = (f"Guardrails: {failures} failure(s) across {len(ran)} rule check(s)"
+            note = (f"Guardrails, on every record read: {failures} failure(s) across {len(ran)} rule check(s)"
                     + (f"; {unchecked} not checked (missing columns)" if unchecked else "") + ".")
         return {"results": out, "summary": note}
 
@@ -680,13 +680,15 @@ class LumiEngine:
             entries, already = self.chat.add(parsed)
             new = [e for e in entries if e.get("status") != "approved"]
             n_read = len(entries)
+            n_missed = parsed.get("not_read_count", len(parsed["not_read"]))
             summary = (f"Read {n_read} guardrail(s) from your text"
-                       + (f"; {len(parsed['not_read'])} line(s) not read as a rule" if parsed["not_read"] else "")
+                       + (f"; {n_missed} line(s) not read as a rule" if n_missed else "")
                        + (f"; {len(parsed['flagged'])} line(s) read like an instruction and were not added"
                           if parsed["flagged"] else "")
                        + ". " + (f"{len(new)} are drafts and are not applied until you approve them. " if new else "")
                        + (f"{len(already)} were already approved. " if already else "")
-                       + "Show each rule to the user as written in `guardrails` before asking for approval. "
+                       + ("Show each rule to the user as written in `guardrails` before asking for approval. "
+                          if new else "")
                        + self.chat.persistence())
             q = []
             if new:

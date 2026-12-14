@@ -53,7 +53,7 @@ def test_no_client_specific_sdk_in_the_core():
 LUMI_RULE_TOOLS = {"add_guardrails", "approve_guardrails", "remove_guardrails"}
 
 
-def test_every_tool_is_read_only_and_none_writes():
+def test_only_the_chat_guardrail_tools_change_anything_and_none_names_a_write():
     import anyio
     from gohvio_mcp.server import build
     server = build(ROOT / "demo" / "home")
@@ -62,8 +62,8 @@ def test_every_tool_is_read_only_and_none_writes():
     for t in tools:
         if t.name in LUMI_RULE_TOOLS:  # honest annotations: AI apps ask the user before these run
             assert t.annotations.read_only_hint is False and t.annotations.open_world_hint is False, t.name
-            continue
-        assert t.annotations.read_only_hint is True and t.annotations.destructive_hint is False, t.name
+        else:
+            assert t.annotations.read_only_hint is True and t.annotations.destructive_hint is False, t.name
         assert not re.search(r"(update|delete|send|execute|write|create|activate|apply)", t.name), t.name
         assert t.output_schema, f"{t.name} has no structured output schema"
 
