@@ -14,15 +14,15 @@ import hmac
 import html
 import json
 import os
+import re
 import secrets
 import threading
 import time
-
-import anyio
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
+import anyio
 from mcp.server.auth.provider import (AccessToken, AuthorizationCode, AuthorizationParams, AuthorizeError,
                                       RefreshToken, RegistrationError, TokenError, construct_redirect_uri)
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
@@ -37,7 +37,7 @@ REFRESH_TTL = 30 * 24 * 3600      # 30 days
 CODE_TTL = 300                    # 5 minutes
 PENDING_TTL = 600                 # the owner has 10 minutes to sign in
 MAX_CLIENTS = 50                  # apps no one has signed in with yet (registration is open by design)
-MAX_PENDING = 100                 # sign-ins waiting for the owner; the oldest make room
+MAX_PENDING = 10_000              # sign-ins waiting for the owner; the oldest make room (a few MB at most)
 MAX_PENDING_PER_APP = 5
 TRIES_PER_SIGN_IN = 3             # wrong owner keys before that sign-in link stops working
 WRONG_KEY_DELAY = 1.0             # seconds; with a 32+ character key, guessing is hopeless
@@ -55,6 +55,8 @@ def _safe_redirect(uri: str) -> bool:
     """Apps must send the owner back over HTTPS, or to this computer (local apps)."""
     p = urlparse(uri)
     if p.username is not None or p.password is not None or not p.hostname:  # https://chatgpt.com@evil.example
+        return False
+    if not re.fullmatch(r"[a-z0-9.-]+", p.hostname) and p.hostname != "::1":  # its origin goes into the CSP header
         return False
     return p.scheme == "https" or (p.scheme == "http" and p.hostname in ("localhost", "127.0.0.1", "::1"))
 
@@ -126,6 +128,7 @@ class OwnerAuth:
                             if not raw.get("_signed_in"))
             for _, cid in unused[:max(0, len(unused) - MAX_CLIENTS + 1)]:
                 del clients[cid]
+                self._pending = {k: v for k, v in self._pending.items() if v["client_id"] != cid}
             clients[client_info.client_id] = {**client_info.model_dump(mode="json", exclude_none=True),
                                               "_registered": self._now()}
             self._save()
@@ -286,14 +289,14 @@ def add_routes(mcp: Any, auth: OwnerAuth) -> None:
             request_id = request.query_params.get("request", "")
             app = auth.pending_app(request_id)
             if app is None:
-                return PlainTextResponse("This sign-in link has expired. Start again from your AI app.",
+                return PlainTextResponse("This sign-in was replaced or has expired. Start again from your AI app.",
                                          status_code=400, headers=HEADERS)
             return _page(app, request_id)
         form = await request.form()
         request_id, key = str(form.get("request", "")), str(form.get("key", ""))
         app = auth.pending_app(request_id)
         if app is None:
-            return PlainTextResponse("This sign-in link has expired. Start again from your AI app.",
+            return PlainTextResponse("This sign-in was replaced or has expired. Start again from your AI app.",
                                      status_code=400, headers=HEADERS)
         problem = auth.check_owner_key(request_id, key)
         if problem:
@@ -303,7 +306,7 @@ def add_routes(mcp: Any, auth: OwnerAuth) -> None:
             return _page(app, request_id, problem)
         target = auth.complete(request_id)
         if target is None:
-            return PlainTextResponse("This sign-in link has expired. Start again from your AI app.",
+            return PlainTextResponse("This sign-in was replaced or has expired. Start again from your AI app.",
                                      status_code=400, headers=HEADERS)
         return RedirectResponse(target, status_code=302, headers=_headers(app[2]))
 

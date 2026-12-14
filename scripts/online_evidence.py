@@ -1,4 +1,4 @@
-"""Evidence run for Lumi online: python scripts/online_evidence.py <base-url> <owner-key> <state/oauth.json> <server.log>. Signs in like an AI app and checks refusals and the three demo answers."""
+"""Evidence run for Lumi online: python scripts/online_evidence.py <base-url> <owner-key> <state/oauth.json> <server.log>. Signs in like an AI app and checks refusals and the three demo answers. Run it only against your own fresh deploy: it registers an app named "ChatGPT" and gets tokens there."""
 import asyncio, base64, hashlib, json, secrets, sys
 from urllib.parse import urlparse, parse_qs
 import httpx

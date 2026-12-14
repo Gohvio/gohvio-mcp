@@ -122,7 +122,8 @@ def test_refresh_tokens_rotate(server):
 
 
 @pytest.mark.parametrize("uri", ["http://evil.example/cb", "https://chatgpt.com@evil.example/cb",
-                                 "javascript:alert(1)", "myapp://cb"])
+                                 "javascript:alert(1)", "myapp://cb", "https://a.example%3Bsandbox/cb",
+                                 "https://a.example%2Cb/cb"])
 def test_apps_must_redirect_over_https(server, uri):
     c, _, _ = server
     r = c.post("/register", json={"redirect_uris": [uri], "grant_types": ["authorization_code"],
@@ -202,3 +203,18 @@ def test_a_new_owner_key_clears_registrations(tmp_path):
         client_id="c1", redirect_uris=[REDIRECT], grant_types=["authorization_code"], response_types=["code"],
         token_endpoint_auth_method="none"))
     assert anyio.run(online.OwnerAuth(KEY + "-new", BASE, tmp_path / "s").get_client, "c1") is None
+
+
+def test_a_flood_during_the_owners_sign_in_does_not_expire_it(server):
+    """Xavier, 14 Dec 2026: strangers starting sign-ins while the owner is on /login."""
+    c, _, _ = server
+    owner, stranger = _register(c), _register(c)
+    verifier = secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    login = c.get("/authorize", params={"response_type": "code", "client_id": owner["client_id"], "redirect_uri": REDIRECT,
+                                        "code_challenge": challenge, "code_challenge_method": "S256"}).headers["location"]
+    rid = parse_qs(urlparse(login).query)["request"][0]
+    for _ in range(300):  # between opening the page and pressing Connect
+        c.get("/authorize", params={"response_type": "code", "client_id": stranger["client_id"],
+                                    "redirect_uri": REDIRECT, "code_challenge": "x" * 43, "code_challenge_method": "S256"})
+    assert c.post("/login", data={"request": rid, "key": KEY}).status_code == 302
