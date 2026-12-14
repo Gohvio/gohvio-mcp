@@ -16,7 +16,7 @@ STEP_TEMPLATES: Dict[str, List[Dict[str, Any]]] = {
         {"do": "report", "why": "Send new and still-open discrepancies to the named owner"},
     ],
     "metric_reconciliation": [
-        {"do": "get_data_dictionary", "why": "Load the approved definition and its version"},
+        {"do": "get_data_dictionary", "why": "Load the definition that applies and its version"},
         {"do": "reconcile_metrics", "why": "Compute the metric in each source with that definition"},
         {"do": "report", "why": "Report each value, the gap and the records behind it"},
     ],
@@ -35,6 +35,7 @@ def draft(wf: WorkflowInput, kn: Knowledge, connected: List[Dict[str, Any]]) -> 
         checks.append(Finding(id=f"v_{code}_{len(checks)}", kind="validation", title=text, cause=code))
 
     defs: List[str] = []
+    standard_defs: List[str] = []  # Gohvio standard calculations: used, labelled, never "approved"
     for name in wf.terms:
         r = kn.term(name)
         unapproved = r.term if r and r.layer == "business" and not r.term.approved else \
@@ -52,7 +53,7 @@ def draft(wf: WorkflowInput, kn: Knowledge, connected: List[Dict[str, Any]]) -> 
                 fail("NOT_APPROVED", f'"{name}" is {unapproved.status}, so it is not approved.')
         elif r.layer != "business" and r.term.compute is not None and wf.kind == "metric_reconciliation":
             # Gohvio's standard calculation (Emily, 13 Dec 2026): usable, and said every time.
-            defs.append(f"{r.term.term} (Gohvio standard)")
+            standard_defs.append(r.term.term)
             checks.append(Finding(id=f"v_NOTE_{len(checks)}", kind="validation", cause="CONFLICT_NOTE",
                                   title=f'"{name}" uses Gohvio\'s standard definition ({r.term.calculation}) because '
                                         "your business has not defined it. Add your own to definitions.yaml to change it."))
@@ -92,9 +93,10 @@ def draft(wf: WorkflowInput, kn: Knowledge, connected: List[Dict[str, Any]]) -> 
         name=wf.name, objective=wf.objective,
         trigger={"type": wf.trigger, "detail": wf.schedule or "manual"},
         data_sources=[{"system": s.system, "object": s.object, "access_needed": "read_only"} for s in wf.sources],
-        definitions_required=defs or list(wf.terms),
+        definitions_required=defs + [f"{d} (Gohvio standard)" for d in standard_defs] or list(wf.terms),
         steps=[{"n": i + 1, **st} for i, st in enumerate(STEP_TEMPLATES[wf.kind])],
-        validation_rules=[f"guardrail:{r}" for r in rule_ids] + [f"definition approved: {d}" for d in defs],
+        validation_rules=[f"guardrail:{r}" for r in rule_ids] + [f"definition approved: {d}" for d in defs]
+                         + [f"Gohvio standard definition (not defined by your business): {d}" for d in standard_defs],
         expected_outputs=[{"type": "report", "to": wf.notify or "the workflow owner (to be named)"}],
         schedule_proposed=wf.schedule if wf.trigger == "schedule" else None,
         failure_conditions=["a source is not connected or refuses the credential",

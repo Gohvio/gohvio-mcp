@@ -375,7 +375,7 @@ class LumiEngine:
             calcs, notes, subs = [], [], []
             for tb in tables:
                 calc, n, sub = metrics.compute(tb, t.compute, period, t.term)
-                if standard and calc.records == 0 and len(tb.frame):
+                if standard and len(tb.frame) and not metrics.included(tb, t.compute, None)[0].any():
                     # Gohvio's standard filter may not match how this CRM names the stage: no 0 total.
                     calc.value = None
                     n.append(f"{tb.name}: no record matches Gohvio's standard definition of {t.term} "
@@ -394,7 +394,7 @@ class LumiEngine:
             if gap is not None:
                 summary += f". Gap {gap:+,.2f} ({calcs[1].source} minus {calcs[0].source})."
             q = [n for n in notes if "currenc" in n or "no record matches Gohvio" in n]
-            label = (f"{t.term}, Gohvio's standard definition, not approved by your business"
+            label = (f"{t.term}, Gohvio's standard definition (your business has not defined {t.term})"
                      if standard else f"{t.term}, approved_by {show(t.approved_by)}")
             return self._base("reconcile_metrics", "needs_clarification" if q else "partial" if notes else "ok",
                               f'{label} ({metrics.describe(t.compute)}): {summary}', questions=q + kn.term_questions(t.term),

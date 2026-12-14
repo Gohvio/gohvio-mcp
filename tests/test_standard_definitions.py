@@ -11,7 +11,7 @@ from conftest import DATA
 from lumi.contracts import Period, SourceRef, WorkflowInput
 
 YEAR = Period(start="2026-01-01", end="2026-12-31")
-LABEL = "Gohvio's standard definition, not approved by your business"
+LABEL = "Gohvio's standard definition (your business has not defined"
 
 
 def _engine(home):
@@ -95,3 +95,13 @@ def test_a_workflow_can_reconcile_a_standard_definition_and_says_so(home):
         sources=[SourceRef(system="file", object="deal", path=str(DATA / "hubspot_deals.csv"))]))
     assert not any(c.cause == "COMMUNITY_DEFAULT" for c in r.findings)
     assert any("uses Gohvio's standard definition" in c.title for c in r.findings)
+    rules = r.data["workflow"]["validation_rules"]
+    assert "Gohvio standard definition (not defined by your business): ARR" in rules
+    assert not any(x.startswith("definition approved") for x in rules)
+
+
+def test_an_empty_period_is_a_true_zero_not_a_stage_problem(home, deals):
+    _drop(home, "ARR")
+    r = _engine(home).reconcile_metrics("ARR", list(deals), Period(start="2025-01-01", end="2025-03-31"))
+    assert [c.value for c in r.calculations] == [0.0, 0.0]
+    assert not any("no record matches" in q for q in r.questions)
