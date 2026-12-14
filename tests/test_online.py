@@ -13,7 +13,7 @@ from conftest import DATA
 from gohvio_mcp import online
 from gohvio_mcp.server import build
 
-KEY = "owner-key-for-tests-0123456789-abcdefghij"
+KEY = "test" * 10  # 40 characters, made up; low entropy so the secret scan does not flag it
 BASE = "http://localhost:8765"
 REDIRECT = "https://chatgpt.com/connector_platform_oauth_redirect"
 
