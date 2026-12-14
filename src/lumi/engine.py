@@ -158,7 +158,11 @@ class LumiEngine:
             if not kn.definitions.terms:
                 q.append("This business has no definitions yet. Add its terms (ARR, Customer, ...) to "
                          "business/definitions.yaml; the demo installation shows the format.")
-            elif topic and not terms and (s := kn.suggest(topic)):
+            alias = [(std, t) for std, t in (kn.alias_entries(topic) if topic else []) if t not in terms]
+            terms += [t for _, t in alias]  # the business's own entry under another name (Emily, 14 Dec 2026)
+            q += [f'Your business defines "{t.term}", which may be what "{std}" means here. Confirm it before '
+                  f'using it; otherwise Gohvio\'s standard definition of "{std}" applies.' for std, t in alias]
+            if kn.definitions.terms and topic and not terms and (s := kn.suggest(topic)):
                 q.append(f'No definition matches "{topic}". Did you mean "{s}"?')
             data = {
                 "precedence": ["core safety rules (cannot be overridden)",
@@ -173,12 +177,14 @@ class LumiEngine:
                 "community_methods": methods,
                 "starter_playbooks": sorted(kn.community["playbooks"]),
             }
-            waiting = any(not t.approved and t.status not in DECLINED for t in terms)
+            waiting = bool(alias) or any(not t.approved and t.status not in DECLINED for t in terms)
             return self._base("get_business_context",
                               "needs_clarification" if waiting else "ok" if (terms or rules or not topic) else "no_data",
                               f"{len(terms)} business definition(s), {sum(t.approved for t in terms)} approved, and {len(rules)} guardrail(s)"
                               + (f" about '{topic}'" if topic else "") + (f"; {len(q)} open question(s)." if q else "."),
-                              definitions_applied=self._applied([t.term for t in terms]), data=data, questions=q)
+                              # an alias entry is not applied until the user confirms it
+                              definitions_applied=self._applied([t.term for t in terms if all(t is not a for _, a in alias)]),
+                              data=data, questions=q)
         return self._run("get_business_context", {"topic": topic}, go)
 
     def _waits_over_default(self, t: Term) -> bool:

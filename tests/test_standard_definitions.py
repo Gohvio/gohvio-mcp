@@ -239,3 +239,49 @@ def test_a_workflow_draft_asks_about_an_alias_too(home, term, name):
         name="Monthly check", objective="Monthly reconciliation", kind="metric_reconciliation", terms=[term],
         sources=[SourceRef(system="file", object="deal", path=str(DATA / "hubspot_deals.csv"))]))
     assert r.status == "needs_clarification" and any(f'Your business defines "{name}"' in q for q in r.questions)
+
+
+@pytest.mark.parametrize("topic", ["Customer", "customer reconciliation", "Customers"])
+def test_business_context_shows_and_asks_about_an_alias_entry(home, topic):
+    """Dr Strange, 14 Dec 2026: with only an approved "Clients" entry, Claude was told the business
+    had no approved definitions for customer reconciliation. The context now shows the entry and asks."""
+    p = home / "business/definitions.yaml"
+    d = yaml.safe_load(p.read_text())
+    d["terms"] = [x for x in d["terms"] if x["term"] != "Customer"]
+    d["terms"].append({"term": "Clients", "definition": "Accounts with a paid invoice", "approved_by": "CFO"})
+    p.write_text(yaml.safe_dump(d))
+    r = _engine(home).get_business_context(topic)
+    assert r.status == "needs_clarification"
+    assert [row["term"] for row in r.data["definitions"]] == ["Clients"]
+    assert any('Your business defines "Clients", which may be what "Customer" means here' in q for q in r.questions)
+    assert all(a.term != "Clients" for a in r.definitions_applied)  # not applied until confirmed
+
+
+def test_business_context_does_not_ask_when_the_term_itself_is_defined(home):
+    p = home / "business/definitions.yaml"
+    d = yaml.safe_load(p.read_text())
+    d["terms"].append({"term": "Customer", "definition": "An account with a won deal", "approved_by": "CFO"})
+    d["terms"].append({"term": "Clients", "definition": "Accounts with a paid invoice", "approved_by": "CFO"})
+    p.write_text(yaml.safe_dump(d))
+    r = _engine(home).get_business_context("Customer")
+    assert not any("which may be what" in q for q in r.questions)
+
+
+def test_business_context_recurring_revenue_topic_is_not_arr(home):
+    p = home / "business/definitions.yaml"
+    d = yaml.safe_load(p.read_text())
+    d["terms"] = [x for x in d["terms"] if x["term"] != "ARR"]
+    d["terms"].append({"term": "Annual Recurring Revenue", "definition": "Ours", "approved_by": "CFO"})
+    p.write_text(yaml.safe_dump(d))
+    assert not any("which may be what" in q for q in _engine(home).get_business_context("recurring revenue").questions)
+    assert any("which may be what \"ARR\"" in q for q in _engine(home).get_business_context("ARR").questions)
+
+
+@pytest.mark.parametrize("status", ["removed", "not_applicable"])
+def test_business_context_does_not_offer_a_declined_alias_entry(home, status):
+    """Hulk, 14 Dec 2026: a "Clients" entry the business removed is not offered as Customer."""
+    p = home / "business/definitions.yaml"
+    d = yaml.safe_load(p.read_text())
+    d["terms"].append({"term": "Clients", "definition": "Old", "approved_by": "CFO", "status": status})
+    p.write_text(yaml.safe_dump(d))
+    assert not any("which may be what" in q for q in _engine(home).get_business_context("Customer").questions)
