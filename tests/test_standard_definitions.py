@@ -277,7 +277,7 @@ def test_business_context_recurring_revenue_topic_is_not_arr(home):
     assert any("which may be what \"ARR\"" in q for q in _engine(home).get_business_context("ARR").questions)
 
 
-@pytest.mark.parametrize("status", ["removed", "not_applicable"])
+@pytest.mark.parametrize("status", ["removed"])
 def test_business_context_does_not_offer_a_declined_alias_entry(home, status):
     """Hulk, 14 Dec 2026: a "Clients" entry the business removed is not offered as Customer."""
     p = home / "business/definitions.yaml"
@@ -287,10 +287,11 @@ def test_business_context_does_not_offer_a_declined_alias_entry(home, status):
     assert not any("which may be what" in q for q in _engine(home).get_business_context("Customer").questions)
 
 
-@pytest.mark.parametrize("status,asked", [("active", True), ("removed", False), ("not_applicable", False)])
+@pytest.mark.parametrize("status,asked", [("active", True), ("removed", False), ("not_applicable", True)])
 def test_every_tool_skips_an_alias_entry_the_business_removed(home, deals, status, asked):
     """Emily, 14 Dec 2026: "Yes, skip removed". Clients still counts as Customer; only an entry the
-    business itself marked removed or not_applicable is skipped, the same in all four tools."""
+    business marked removed is skipped, the same in all four tools. not_applicable is still asked
+    (Hulk): skipping it let the standard calculate a concept the business said does not apply."""
     p = home / "business/definitions.yaml"
     d = yaml.safe_load(p.read_text())
     d["terms"].append({"term": "Clients", "definition": "Accounts with a paid invoice", "approved_by": "CFO",
@@ -305,3 +306,16 @@ def test_every_tool_skips_an_alias_entry_the_business_removed(home, deals, statu
                wf, e.get_business_context("customer reconciliation")]
     for r in results:
         assert any('"Clients"' in q for q in r.questions) is asked, r.tool
+
+
+def test_a_not_applicable_arr_alias_is_asked_about_not_overridden(home, deals):
+    """Hulk, 14 Dec 2026: the business marked "Annual Recurring Revenue" not_applicable; Lumi must ask,
+    not silently calculate Gohvio's standard ARR."""
+    p = home / "business/definitions.yaml"
+    d = yaml.safe_load(p.read_text())
+    d["terms"] = [x for x in d["terms"] if x["term"] != "ARR"]
+    d["terms"].append({"term": "Annual Recurring Revenue", "definition": "Not used here", "approved_by": "CFO",
+                       "status": "not_applicable"})
+    p.write_text(yaml.safe_dump(d))
+    r = _engine(home).reconcile_metrics("ARR", list(deals), YEAR)
+    assert r.status == "needs_clarification" and any('"Annual Recurring Revenue"' in q for q in r.questions)

@@ -354,8 +354,9 @@ class Knowledge:
         aliases = [_alias_words(a) for a in self.community.get("standard_aliases", {}).get(dict_core.term_key(name), [])]
         aliases = aliases or [_alias_words(name)]
         for t in self.definitions.terms:
-            # An entry the business marked removed or not_applicable is not asked about (Emily, 14 Dec 2026).
-            if t.status not in DECLINED and _names_alias(_alias_words(t.term), aliases):
+            # An entry the business marked removed is not asked about (Emily, 14 Dec 2026: "skip removed").
+            # not_applicable is still asked: it says the concept does not apply, which the standard must not override.
+            if t.status != "removed" and _names_alias(_alias_words(t.term), aliases):
                 return t.term
         return None
 
@@ -372,8 +373,8 @@ class Knowledge:
             std = self.community["default_terms"][key].term if key in self.community["default_terms"] else names[0]
             if self.business_entries(std):
                 continue
-            out += [(std, t) for t in self.definitions.terms  # a declined entry is not offered
-                    if t.status not in DECLINED and _names_alias(_alias_words(t.term), aliases)]
+            out += [(std, t) for t in self.definitions.terms  # a removed entry is not offered (Emily: "skip removed")
+                    if t.status != "removed" and _names_alias(_alias_words(t.term), aliases)]
         return out
 
     def suggest(self, name: str) -> Optional[str]:
