@@ -182,7 +182,9 @@ class LumiEngine:
                               "needs_clarification" if waiting else "ok" if (terms or rules or not topic) else "no_data",
                               f"{len(terms)} business definition(s), {sum(t.approved for t in terms)} approved, and {len(rules)} guardrail(s)"
                               + (f" about '{topic}'" if topic else "") + (f"; {len(q)} open question(s)." if q else "."),
-                              definitions_applied=self._applied([t.term for t in terms]), data=data, questions=q)
+                              # an alias entry is not applied until the user confirms it
+                              definitions_applied=self._applied([t.term for t in terms if all(t is not a for _, a in alias)]),
+                              data=data, questions=q)
         return self._run("get_business_context", {"topic": topic}, go)
 
     def _waits_over_default(self, t: Term) -> bool:

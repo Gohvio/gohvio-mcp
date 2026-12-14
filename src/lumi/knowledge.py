@@ -371,7 +371,8 @@ class Knowledge:
             std = self.community["default_terms"][key].term if key in self.community["default_terms"] else names[0]
             if self.business_entries(std):
                 continue
-            out += [(std, t) for t in self.definitions.terms if _names_alias(_alias_words(t.term), aliases)]
+            out += [(std, t) for t in self.definitions.terms  # a declined entry is not offered
+                    if t.status not in DECLINED and _names_alias(_alias_words(t.term), aliases)]
         return out
 
     def suggest(self, name: str) -> Optional[str]:

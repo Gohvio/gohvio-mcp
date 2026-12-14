@@ -254,6 +254,7 @@ def test_business_context_shows_and_asks_about_an_alias_entry(home, topic):
     assert r.status == "needs_clarification"
     assert [row["term"] for row in r.data["definitions"]] == ["Clients"]
     assert any('Your business defines "Clients", which may be what "Customer" means here' in q for q in r.questions)
+    assert all(a.term != "Clients" for a in r.definitions_applied)  # not applied until confirmed
 
 
 def test_business_context_does_not_ask_when_the_term_itself_is_defined(home):
@@ -274,3 +275,13 @@ def test_business_context_recurring_revenue_topic_is_not_arr(home):
     p.write_text(yaml.safe_dump(d))
     assert not any("which may be what" in q for q in _engine(home).get_business_context("recurring revenue").questions)
     assert any("which may be what \"ARR\"" in q for q in _engine(home).get_business_context("ARR").questions)
+
+
+@pytest.mark.parametrize("status", ["removed", "not_applicable"])
+def test_business_context_does_not_offer_a_declined_alias_entry(home, status):
+    """Hulk, 14 Dec 2026: a "Clients" entry the business removed is not offered as Customer."""
+    p = home / "business/definitions.yaml"
+    d = yaml.safe_load(p.read_text())
+    d["terms"].append({"term": "Clients", "definition": "Old", "approved_by": "CFO", "status": status})
+    p.write_text(yaml.safe_dump(d))
+    assert not any("which may be what" in q for q in _engine(home).get_business_context("Customer").questions)
