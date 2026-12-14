@@ -165,16 +165,17 @@ class LumiEngine:
                 else:
                     idx = res.get("violation_indices", [])
                     keys = t.frame["source_id"] if "source_id" in t.frame.columns else None
-                    row.update(failing_records=len(idx), checked_records=int(len(t.frame)),
+                    row.update(failing_records=int(res.get("violations", len(idx))), checked_records=int(len(t.frame)),
                                examples=[str(keys.loc[i]) if keys is not None else f"record {i + 1}" for i in idx[:3]])
                 out.append(row)
-        failing = sum(r.get("failing_records", 0) for r in out)
-        unchecked = sum(1 for r in out if "not_checked" in r)
+        failures = sum(r.get("failing_records", 0) for r in out)
+        ran = [r for r in out if "not_checked" not in r]
+        unchecked = len(out) - len(ran)
         if not out:
             note = "No guardrails apply to these records."
-        else:
-            note = (f"Guardrails: {len({r['rule_id'] for r in out})} checked, {failing} record(s) fail"
-                    + (f", {unchecked} not checked (missing columns)" if unchecked else "") + ".")
+        else:  # per rule and source: one record failing two rules is two failures
+            note = (f"Guardrails: {failures} failure(s) across {len(ran)} rule check(s)"
+                    + (f"; {unchecked} not checked (missing columns)" if unchecked else "") + ".")
         return {"results": out, "summary": note}
 
     # ---------- 1. business context ----------
@@ -705,13 +706,15 @@ class LumiEngine:
     def approve_guardrails(self, rule_ids: List[str], approved_by: str) -> Result:
         """Approve chat guardrails the user has seen and confirmed. Only these are applied."""
         def go() -> Result:
-            done, missing = self.chat.approve(list(rule_ids)[:chat_gr.MAX_RULES], approved_by)
+            done, missing, already = self.chat.approve(list(rule_ids)[:chat_gr.MAX_RULES], approved_by)
             _ = self.kn  # reload, so this result records the fingerprint that now includes them
             q = [f"No chat guardrail with rule_id {', '.join(missing)}. Run get_business_context to see the drafts."] \
                 if missing else []
             summary = (f"{len(done)} guardrail(s) approved by {show(approved_by)}; Lumi applies them from now on in "
                        "identify_discrepancies, reconcile_metrics and investigate_discrepancy. " if done else
-                       "No guardrail was approved. ") + self.chat.persistence()
+                       "No guardrail was approved. ")
+            summary += "".join(f"{e['rule_id']} was already approved by {show(e.get('approved_by', ''))}; "
+                               "that approval is kept. " for e in already) + self.chat.persistence()
             return self._base("approve_guardrails", "needs_clarification" if q else "ok", summary, questions=q,
                               data={"guardrails": self._chat_rows(done), "saved": self.chat.persistence()},
                               versions=self.versions())

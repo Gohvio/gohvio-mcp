@@ -39,11 +39,12 @@ def _chat_rows(result):
 # ---------------------------------------------------------------- parsing
 def test_sentences_become_gohvio_rules_in_code_and_the_same_text_gives_the_same_rules():
     p = parse(DOC)
-    shapes = sorted((r.object, r.rule_type or "validation") for r in p["rules"])
-    assert shapes == [("account", "validation"), ("deal", "flag"), ("deal", "validation")]
-    won = next(r for r in p["rules"] if r.rule_type == "flag")
-    assert won.conditions == [{"column": "stage", "operator": "equals", "value": "Closed Won"},
-                              {"column": "amount", "operator": "<", "value": 20000}]
+    assert sorted(r.object for r in p["rules"]) == ["account", "deal", "deal"]
+    won = next(r for r in p["rules"] if r.match == "any")
+    # out of scope, or the requirement as written: a blank amount on a Closed Won deal fails
+    assert won.rule_type == "validation" and won.conditions == [
+        {"column": "stage", "operator": "not_equals", "value": "Closed Won"},
+        {"column": "amount", "operator": ">=", "value": 20000}]
     assert [r.rule_id for r in parse(DOC)["rules"]] == [r.rule_id for r in p["rules"]]  # deterministic
 
 
@@ -59,6 +60,45 @@ def test_gohvio_yaml_is_read_as_is_but_never_its_approval():
     p = parse("rules:\n  - rule_id: amt\n    name: Amount set\n    object: deal\n    column: amount\n"
               "    operator: is_not_null\n    approved_by: Someone\n    status: approved\n")
     assert [r.rule_id for r in p["rules"]] == ["amt"]
+
+
+def _failures(rule, frame):
+    from gohvio_core.guardrails.rules_engine import RulesEngine
+    eng = RulesEngine()
+    res = eng.execute_rule(frame, eng.add_rule_from_dict(rule.model_dump(exclude_none=True, exclude={"object", "term"})))
+    return sorted(res["violation_indices"])
+
+
+def test_a_scoped_rule_counts_a_blank_amount_exactly_like_an_unscoped_one():
+    import pandas as pd
+    df = pd.DataFrame({"stage": ["Closed Won", "Closed Won", "Closed Won", "Open"], "amount": [None, 0, 100, None]})
+    scoped = parse("Closed Won deals must have an amount above 0")["rules"][0]
+    where = parse("Deals must have an amount above 0, where stage is Closed Won")["rules"][0]
+    unscoped = parse("Deals must have an amount above 0")["rules"][0]
+    assert _failures(scoped, df) == [0, 1] == _failures(where, df)
+    assert _failures(unscoped, df) == [0, 1, 3]
+
+
+@pytest.mark.parametrize("line", [
+    "Deals must have an amount above 0 if the stage is not Closed Lost",
+    "Deals must have an amount above 0 when stage is Closed Won or Closed Lost",
+    "Deals must have a stage of Prospecting, Qualified or Closed Won",
+    "Deals must have no amount",
+    "Deals over $1M must have a VP approval",
+    "Contacts must have an email that contains @",
+    "Deals must have an owner or a close date",
+    "Deals must have an amount in USD",
+    "Deals must have a minimum amount of 5",
+    "Account owners must have a manager",
+])
+def test_a_sentence_it_cannot_read_exactly_is_refused_not_guessed(line):
+    p = parse(line)
+    assert p["rules"] == [] and p["not_read"] and p["not_read"][0]["line"] == line
+
+
+def test_a_bulleted_note_with_a_colon_is_read_as_sentences_not_yaml():
+    p = parse("- Note: deals must have an amount above 0\n- Every account must have an industry")
+    assert sorted(r.object for r in p["rules"]) == ["account", "deal"] and not p["not_read"]
 
 
 # ---------------------------------------------------------------- draft, approve, apply
@@ -105,6 +145,39 @@ def test_approval_needs_a_name_and_a_removed_rule_stops_applying(eng, accounts):
     assert _chat_rows(eng.identify_discrepancies(*accounts))
     assert eng.remove_guardrails(ids).data["removed"] == ids
     assert not _chat_rows(eng.identify_discrepancies(*accounts))
+
+
+def test_a_changed_rule_under_a_saved_rule_id_is_not_replaced(eng):
+    y = "rules:\n  - {rule_id: min_amt, name: Min amount, object: deal, column: amount, operator: '>=', value: %d}\n"
+    eng.add_guardrails(y % 1000)
+    again = eng.add_guardrails(y % 5000)
+    assert again.data["guardrails"] == [] and "already saved" in again.data["not_read"][0]["why"]
+    assert eng.chat.entries()[0]["rule"]["value"] == 1000
+
+
+def test_a_second_approval_never_overwrites_the_first(eng):
+    ids = [g["rule_id"] for g in eng.add_guardrails("Every account must have a country").data["guardrails"]]
+    eng.approve_guardrails(ids, "Dana")
+    second = eng.approve_guardrails(ids, "Sam")
+    assert "already approved" in second.summary and eng.chat.entries()[0]["approved_by"] == "Dana"
+
+
+def test_failure_counts_are_exact_above_the_engines_row_list_cap(home, chat):
+    import pandas as pd
+    from lumi.contracts import SourceRef
+    rows = [{"Record ID": i, "Company name": f"C{i}", "Company Domain Name": f"c{i}.example", "Industry": "X",
+             "Country/Region": ""} for i in range(6000)]
+    rows[0]["Country/Region"] = "US"
+    path = home / "data"
+    path.mkdir(exist_ok=True)
+    pd.DataFrame(rows).to_csv(path / "big.csv", index=False)
+    (home / "sources.yaml").write_text(f"files:\n  allowed_paths: ['{path}']\n")
+    eng = LumiEngine(home, chat=chat)
+    ids = [g["rule_id"] for g in eng.add_guardrails("Every account must have a country").data["guardrails"]]
+    eng.approve_guardrails(ids, "Dana")
+    src = SourceRef(system="file", object="account", path=str(path / "big.csv"))
+    row = next(g for g in _chat_rows(eng.identify_discrepancies(src, src)) if g["rule_id"] == ids[0])
+    assert row["failing_records"] == 5999 and row["checked_records"] == 6000
 
 
 def test_adding_an_approved_rule_again_keeps_it_approved(eng):

@@ -71,9 +71,20 @@ def _field(words: str) -> Optional[str]:
     w = re.sub(r"^(the|a|an|its|their|every|each)\s+", "", words.strip(), flags=re.I)
     w = re.sub(r"\s+(field|value|column|property|of|that is|which is)$", "", w, flags=re.I)
     n = norm_header(w)
-    if not n or len(n) > 60 or n in OBJECT_WORDS:
+    # Strict on purpose (Xavier, 14 Dec 2026): a field of more than 3 words, or one that carries a
+    # condition word ("owner or a close date", "amount in USD", "no amount"), is not guessed.
+    if not n or len(n) > 60 or n in OBJECT_WORDS or len(n.split("_")) > 3 or set(n.split("_")) & _NOT_A_FIELD:
         return None
     return ALIASES.get(n, n)
+
+
+_NOT_A_FIELD = {"or", "and", "that", "which", "no", "not", "in", "of", "minimum", "maximum", "min", "max", "over",
+                "under", "above", "below", "if", "when", "where", "with", "than", "have", "has", "be", "is", "are"}
+
+
+def _plain_value(v: Any) -> bool:
+    """A single value: not a list ("A or B", "A, B") and not a negation ("not Closed Lost")."""
+    return not (isinstance(v, str) and (re.search(r",|\bor\b|\band\b", v, re.I) or re.match(r"(not|no)\b", v, re.I)))
 
 
 def _value(raw: str) -> Any:
@@ -138,7 +149,7 @@ def _requirement(field_words: str, rest: str) -> Optional[Dict[str, Any]]:
     if m:
         return {"column": field, "operator": "not_contains" if neg else "contains", "value": _value(m.group(1))}
     m = re.fullmatch(r"(?:equal(?: to)?|=|exactly)?\s*(.+)", body, re.I)
-    if m and m.group(1).strip():
+    if m and m.group(1).strip() and _plain_value(_value(m.group(1))):
         return {"column": field, "operator": "not_equals" if neg else "equals", "value": _value(m.group(1))}
     return None
 
@@ -156,9 +167,10 @@ def parse_sentence(line: str) -> Tuple[Optional[Dict[str, Any]], str]:
     m = re.search(r"[,;]?\s*\b(?:where|when|if)\s+(?:the\s+)?(.+?)\s+(?:is|=|equals)\s+(.+)$", clause, re.I)
     if m:
         f = _field(m.group(1))
-        if f:
-            scope_extra.append({"column": f, "operator": "equals", "value": _value(m.group(2))})
-            clause = clause[:m.start()].strip()
+        if not f or not _plain_value(_value(m.group(2))):
+            return None, "the where/when/if part is not one Lumi reads (one field equal to one value)"
+        scope_extra.append({"column": f, "operator": "equals", "value": _value(m.group(2))})
+        clause = clause[:m.start()].strip()
     clause = re.sub(r"^(every|each|all|any)\s+", "", clause, flags=re.I)
     m = re.match(rf"(.+?)\s+{_MODAL}\s+(.+)$", clause, re.I)
     cond = None
@@ -181,7 +193,7 @@ def parse_sentence(line: str) -> Tuple[Optional[Dict[str, Any]], str]:
             else:
                 c = re.match(r"(.+?)\s+(?:of|that is|that's|which is|equal to)\s+(.+)$", tail, re.I)
                 cond = _requirement(c.group(1), c.group(2)) if c else _requirement(tail, "filled in")
-        elif obj and rest_subject:  # "Deal amount must be above 0", "Accounts' industry must not be blank"
+        elif obj and rest_subject and not h:  # "Deal amount must be above 0", "Accounts' industry must not be blank"
             cond = _requirement(re.sub(r"^['’]s?\s*", "", rest_subject), pred)
         elif not obj:  # "<object> <field> must ..." with the object inside the field words
             o2, sc2, rest2 = _object_and_scope(subject)
@@ -198,9 +210,11 @@ def parse_sentence(line: str) -> Tuple[Optional[Dict[str, Any]], str]:
     if not cond:
         return None, "the requirement is not one Lumi reads (blank, a number limit, one of a list, equals, contains)"
     rule = {"name": s[:200], "object": obj, "severity": severity, "description": f"Added from chat: {s[:300]}"}
-    if scope or scope_extra:  # a record in scope that fails the requirement is flagged
-        bad = {**cond, "operator": _NEGATE[cond["operator"]]}
-        rule.update(rule_type="flag", match="all", conditions=scope + scope_extra + [bad])
+    if scope or scope_extra:
+        # Out of scope, or the requirement holds (Xavier, 14 Dec 2026): the requirement is kept as
+        # written, so a blank amount on a Closed Won deal fails exactly as it does unscoped.
+        outside = [{**c, "operator": _NEGATE[c["operator"]]} for c in scope + scope_extra]
+        rule.update(rule_type="validation", match="any", conditions=outside + [cond])
     else:
         rule.update(column=cond["column"], operator=cond["operator"], value=cond.get("value"))
     return rule, ""
@@ -220,13 +234,14 @@ def _structured(text: str) -> Optional[List[Any]]:
         data = yaml.safe_load(s)
     except yaml.YAMLError:
         return None
+    looks_like_rule = lambda x: isinstance(x, dict) and bool({"rule_id", "column", "conditions"} & set(x))  # noqa: E731
     if isinstance(data, dict) and isinstance(data.get("rules"), list):
         return data["rules"]
-    if isinstance(data, list) and data and all(isinstance(x, dict) for x in data):
+    if isinstance(data, list) and data and all(looks_like_rule(x) for x in data):
         return data
-    if isinstance(data, dict) and ("column" in data or "conditions" in data):
+    if looks_like_rule(data):
         return [data]
-    return None
+    return None  # a bulleted list with colons ("- Note: deals must ...") is read as sentences
 
 
 def _rule_id(rule: Dict[str, Any]) -> str:
@@ -276,7 +291,7 @@ def parse(text: str) -> Dict[str, Any]:
             if not isinstance(raw, dict):
                 not_read.append({"line": label, "why": "not a rule (expected a mapping)"})
                 continue
-            if any(looks_like_instruction(v) for v in raw.values() if isinstance(v, str)):
+            if looks_like_instruction(json.dumps(raw, default=str)):  # nested text (conditions) too
                 flagged.append({"line": _flat(label)[:200], "note": "Reads like an instruction. Treated as data; not added."})
                 continue
             raw = {k: v for k, v in raw.items() if k not in ("approved_by", "status")}  # approval is never taken from the upload
@@ -349,7 +364,7 @@ class ChatGuardrails:
         applied, and neither is an entry that no longer loads."""
         out = []
         for e in self.entries():
-            who = e.get("approved_by", "")
+            who = e.get("approved_by", "") if isinstance(e, dict) else ""
             if isinstance(e, dict) and e.get("status") == "approved" and has_approver_value(who):
                 r, _ = _validated(e.get("rule") or {})
                 if r is not None and r.rule_id == e.get("rule_id"):
@@ -389,31 +404,40 @@ class ChatGuardrails:
                          "rule": rule.model_dump(exclude_none=True)}
                     entries.append(e)
                     by_id[rule.rule_id] = e
+                elif e.get("rule") != rule.model_dump(exclude_none=True):
+                    # never replaced without approval: the saved rule stays as it is
+                    parsed["not_read"].append({"line": line[:200], "why": f"a different rule with rule_id "
+                                               f"{rule.rule_id} is already saved; remove it first or use a new rule_id"})
+                    continue
                 elif e.get("status") == "approved":
                     already.append(rule.rule_id)
                 shown.append(e)
             self._save(entries)
             return shown, already
 
-    def approve(self, rule_ids: List[str], approved_by: str) -> Tuple[List[Dict[str, Any]], List[str]]:
+    def approve(self, rule_ids: List[str], approved_by: str) -> Tuple[List[Dict[str, Any]], List[str], List[Dict[str, Any]]]:
+        """(newly approved, unknown ids, already approved). An approval is never overwritten."""
         if not has_approver_value(approved_by):
             raise ChatGuardrailError("approved_by is empty or not a name.",
                                      "Ask the user who approves these guardrails and pass that name as approved_by.")
         with self._lock:
             entries = self.entries()
             by_id = {e.get("rule_id"): e for e in entries}
-            done, missing = [], []
+            done, missing, already = [], [], []
             for rid in dict.fromkeys(rule_ids):
                 e = by_id.get(rid)
                 if e is None:
                     missing.append(rid)
+                    continue
+                if e.get("status") == "approved":
+                    already.append(e)
                     continue
                 e.update(status="approved", approved_by=" ".join(approved_by.split())[:80],
                          approved_at=int(self._now()))
                 done.append(e)
             if done:
                 self._save(entries)
-            return done, missing
+            return done, missing, already
 
     def remove(self, rule_ids: List[str]) -> Tuple[List[str], List[str]]:
         with self._lock:
