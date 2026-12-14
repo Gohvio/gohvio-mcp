@@ -311,6 +311,10 @@ class Knowledge:
                     f'Field "{f}" has more than one system of record: {", ".join(who)}. Which one wins?')
         return out
 
+    def standard_note(self, name: str) -> str:
+        """What the user is told whenever Gohvio's standard calculation of this term is used."""
+        return self.community.get("standard_notes", {}).get(dict_core.term_key(name), "")
+
     def default_calculable(self, name: str) -> bool:
         """Whether Gohvio's standard definition of this term has a calculation."""
         d = self.community["default_terms"].get(dict_core.term_key(name))
@@ -375,14 +379,17 @@ def _community() -> Dict[str, Any]:
                     status="active", departments=[d for d in r.get("departments", [])])
     # Gohvio's standard calculations: only for standard definitions that describe a number.
     calcs = _load_yaml(COMMUNITY_DIR / "standard_calculations.yaml").get("terms") or {}
+    notes: Dict[str, str] = {}  # said with every answer that uses Gohvio's standard calculation
     for name, extra in calcs.items():
         key = dict_core.term_key(name)
         if key not in defaults:
             raise KnowledgeError(f'standard_calculations.yaml names "{name}", which is not a Gohvio standard definition.')
         defaults[key] = Term(**{**defaults[key].model_dump(), "kind": "kpi",
                                 "calculation": extra.get("calculation", ""), "compute": extra["compute"]})
+        notes[key] = " ".join(str(extra.get("note", "")).split())
     return {"release": str(manifest.get("release", "0")), "manifest": manifest, "methods": methods,
-            "playbooks": dp.DEPARTMENT_PLAYBOOKS, "default_terms": defaults}
+            "playbooks": dp.DEPARTMENT_PLAYBOOKS, "default_terms": defaults,
+            "standard_notes": notes}
 
 
 def load(home: Path) -> Knowledge:

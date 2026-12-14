@@ -157,3 +157,16 @@ def test_a_business_term_with_a_similar_name_is_pointed_out(home, deals, name):
     p.write_text(yaml.safe_dump(d))
     r = _engine(home).reconcile_metrics("ARR", list(deals), YEAR)
     assert LABEL in r.summary and any(f'Your business defines "{name}"' in q for q in r.questions)
+
+
+@pytest.mark.parametrize("term", ["ARR", "Customer"])
+def test_every_standard_answer_says_what_it_is_and_that_businesses_differ(home, deals, term):
+    _drop(home, term)
+    e = _engine(home)
+    for text in (e.reconcile_metrics(term, list(deals), YEAR).summary, e.get_data_dictionary(term).summary):
+        assert "Businesses define" in text and "approved_by" in text
+    if term == "ARR":
+        assert "Sales definition of ARR (booked value), not recognised revenue" in text
+    wf = e.draft_workflow(WorkflowInput(name="Monthly check", objective="Monthly reconciliation", kind="metric_reconciliation", terms=[term],
+                                        sources=[SourceRef(system="file", object="deal", path=str(DATA / "hubspot_deals.csv"))]))
+    assert any("Businesses define" in c.title for c in wf.findings)

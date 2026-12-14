@@ -250,7 +250,7 @@ class LumiEngine:
                     summary = (f'Using Gohvio\'s standard definition of "{r.term.term}": your business has not '
                                "defined it. Add it to definitions.yaml to use your own.")
                     if r.term.compute is not None:
-                        summary += f" Lumi calculates it as: {r.term.calculation}"
+                        summary += f" Lumi calculates it as: {r.term.calculation} {kn.standard_note(r.term.term)}".rstrip()
                 else:
                     summary = f'1 approved definition: "{r.term.term}" (approved_by: {show(r.term.approved_by)}).'
                 return self._base("get_data_dictionary", "ok", summary,
@@ -407,7 +407,9 @@ class LumiEngine:
             label = (f"{t.term}, Gohvio's standard definition (your business has not defined {t.term})"
                      if standard else f"{t.term}, approved_by {show(t.approved_by)}")
             return self._base("reconcile_metrics", "needs_clarification" if q else "partial" if notes else "ok",
-                              f'{label} ({metrics.describe(t.compute)}): {summary}', questions=q + kn.term_questions(t.term),
+                              f'{label} ({metrics.describe(t.compute)}): {summary}'
+                              + (f" {kn.standard_note(t.term)}" if standard and kn.standard_note(t.term) else ""),
+                              questions=q + kn.term_questions(t.term),
                               untrusted_content=[f for x in tables for f in scan_untrusted(x.frame, x.name)],
                               sources=[self._used(x) for x in tables], period=period,
                               definitions_applied=self._applied([term], business_only=not standard), calculations=calcs,

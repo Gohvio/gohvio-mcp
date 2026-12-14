@@ -6,6 +6,12 @@
 terms:
   ARR:
     calculation: Sum of Amount on deals whose stage is Closed Won, by close date (booked value; one-time and multi-year amounts count as booked).
+    # Emily, 13 Dec 2026: use the Sales (booked) ARR for now and tell the user, every time.
+    note: >-
+      This is Gohvio's Sales definition of ARR (booked value), not recognised revenue. Businesses
+      define ARR differently, and there is no single right answer: Finance teams often count only
+      recognised, recurring revenue and leave out one-time fees and churned contracts. To use your
+      own, add ARR with approved_by to definitions.yaml.
     compute:
       object: deal
       aggregate: sum
@@ -14,6 +20,10 @@ terms:
       date_field: close_date
   Customer:
     calculation: Number of deals whose stage is Closed Won, by close date.
+    note: >-
+      This is Gohvio's standard definition of Customer: it counts won deals, so one account with
+      three won deals counts three times. Businesses define Customer differently; to use your own,
+      add Customer with approved_by to definitions.yaml.
     compute:
       object: deal
       aggregate: count
