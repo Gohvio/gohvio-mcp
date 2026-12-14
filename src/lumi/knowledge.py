@@ -28,7 +28,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -151,6 +151,11 @@ def _alias_words(text: str) -> List[str]:
             joined.append(words[i])
             i += 1
     return [w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w for w in joined]
+
+
+def _names_alias(words: List[str], aliases: List[List[str]]) -> bool:
+    """One-word alias: that word. Longer alias: all its words, in any order ("Recurring Revenue, Annual")."""
+    return any(a and (set(a) <= set(words) if len(a) > 1 else a[0] in words) for a in aliases)
 
 
 def approve_question(name: str, has_default: bool, proposed: bool = False, has_value: bool = False,
@@ -349,11 +354,25 @@ class Knowledge:
         aliases = [_alias_words(a) for a in self.community.get("standard_aliases", {}).get(dict_core.term_key(name), [])]
         aliases = aliases or [_alias_words(name)]
         for t in self.definitions.terms:
-            words = _alias_words(t.term)
-            # One-word alias: that word. Longer alias: all its words, in any order ("Recurring Revenue, Annual").
-            if any(a and (set(a) <= set(words) if len(a) > 1 else a[0] in words) for a in aliases):
+            if _names_alias(_alias_words(t.term), aliases):
                 return t.term
         return None
+
+    def alias_entries(self, topic: str) -> List[Tuple[str, Term]]:
+        """(standard term, business entry) pairs for a topic that names a Gohvio standard term
+        ("customer reconciliation" names Customer): the business's entries under one of that
+        term's aliases ("Clients"). Skipped when the business has an entry under the term itself."""
+        topic_words = set(_alias_words(topic))
+        out: List[Tuple[str, Term]] = []
+        for key, names in self.community.get("standard_aliases", {}).items():
+            aliases = [_alias_words(a) for a in names]
+            if not any(a and set(a) <= topic_words for a in aliases):
+                continue
+            std = self.community["default_terms"][key].term if key in self.community["default_terms"] else names[0]
+            if self.business_entries(std):
+                continue
+            out += [(std, t) for t in self.definitions.terms if _names_alias(_alias_words(t.term), aliases)]
+        return out
 
     def suggest(self, name: str) -> Optional[str]:
         import difflib
