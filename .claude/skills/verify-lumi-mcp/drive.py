@@ -85,7 +85,7 @@ async def journey(name: str, c: Client, out: Path) -> None:
         tools = (await c.list_tools()).tools
         rules = {"add_guardrails", "approve_guardrails", "remove_guardrails"}  # Lumi's own chat guardrails only
         check("safety: every source tool read-only; only the 3 chat-guardrail tools are not",
-              len(tools) == 11 and all(t.annotations.read_only_hint for t in tools if t.name not in rules)
+              len(tools) == 12 and all(t.annotations.read_only_hint for t in tools if t.name not in rules)
               and {t.name for t in tools if not t.annotations.read_only_hint} == rules)
     if name in ("guardrails", "all"):
         doc = ("Our rules:\n- Closed Won deals must have an amount of at least 20,000\n"
@@ -107,6 +107,13 @@ async def journey(name: str, c: Client, out: Path) -> None:
         check("guardrails: approved rule applied, with approver and a new rules fingerprint",
               len(chat) == 2 and all(x["failing_records"] > 0 and x["approved_by"] == "Verify Owner" for x in chat)
               and after["versions"]["business_rules"] != before["versions"]["business_rules"])
+        one = await call(c, out, "guardrails-check-one-source", "check_guardrails", {"sources": [DA]})
+        mine = [x for x in one["data"]["guardrails"] if x.get("origin") == "chat"]
+        same = [x for x in chat if x["source"] == one["sources"][0]["name"]]
+        check("guardrails: one source checked alone, same failing count, with record IDs",
+              len(mine) == 1 and len(same) == 1 and mine[0]["failing_records"] == same[0]["failing_records"]
+              and len(mine[0]["examples"]) == min(10, mine[0]["failing_records"])
+              and one["versions"]["business_rules"] == after["versions"]["business_rules"])
 
 
 async def main(name: str, out: Path) -> int:

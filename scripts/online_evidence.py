@@ -52,7 +52,7 @@ async def ask():
                 await s.initialize()
                 tools = (await s.list_tools()).tools
                 rules = {"add_guardrails", "approve_guardrails", "remove_guardrails"}
-                check("11 tools, read-only except the 3 chat-guardrail tools", len(tools) == 11 and
+                check("12 tools, read-only except the 3 chat-guardrail tools", len(tools) == 12 and
                       {t.name for t in tools if not t.annotations.read_only_hint} == rules)
                 f = lambda o, p: {"system": "file", "object": o, "path": p}
                 r = await s.call_tool("identify_discrepancies", {"source_a": f("account", "hubspot_companies.csv"), "source_b": f("account", "salesforce_accounts.csv")})

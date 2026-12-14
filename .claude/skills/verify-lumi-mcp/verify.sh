@@ -31,7 +31,7 @@ srv = build(root / "demo" / "home")
 tools = anyio.run(srv.list_tools)
 core = (root / "src/gohvio_core/SOURCE_COMMIT").read_text().strip()[:12]
 RULES = {"add_guardrails", "approve_guardrails", "remove_guardrails"}  # change only Lumi's own chat guardrails
-ok = len(tools) == 11 and all(t.annotations.read_only_hint for t in tools if t.name not in RULES) \
+ok = len(tools) == 12 and all(t.annotations.read_only_hint for t in tools if t.name not in RULES) \
     and {t.name for t in tools if not t.annotations.read_only_hint} == RULES
 print(f"{'OK' if ok else 'NOT OK'} lumi-mcp {VERSION}, core {core}, {len(tools)} tools, "
       f"read-only except the 3 chat-guardrail tools: {ok}")
