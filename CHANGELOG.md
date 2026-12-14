@@ -22,6 +22,7 @@
 - For every definition: an amount that is unreadable and counted as 0 now makes the result `needs_clarification` (was `partial`), and a source where every counted record has a blank date gives no total (was 0). With no period, the answer says "all close_date values (no period given)".
 - When Lumi uses a standard definition and one of your entries names the same thing (a fixed alias list: ARR or "annual recurring revenue"; customer or client; any case, plural, punctuation or word order), it asks whether that is what you mean. "Recurring revenue" alone is not taken for ARR, since it could be monthly. Community release 2026.12.2, since the same input can now return a question.
 - `get_business_context` on a topic that names ARR or Customer ("customer reconciliation", "Customers") shows your entry under an alias ("Clients") and asks you to confirm it, instead of reporting no definitions. It does not ask when you have an entry under the term itself.
+- An alias entry you marked `removed` is no longer asked about, in all four tools. An active "Clients" entry is still asked about as Customer, and so is one marked `not_applicable`, so Gohvio's standard is never used silently for something you said does not apply.
 
 ## 0.1.0
 
