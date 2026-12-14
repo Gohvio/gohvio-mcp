@@ -9,7 +9,7 @@ import anyio
 import pytest
 
 from conftest import DATA
-from lumi.chat_guardrails import ChatGuardrails, parse
+from lumi.chat_guardrails import ChatGuardrails, describe, parse
 from lumi.contracts import Period
 from lumi.engine import LumiEngine
 
@@ -147,6 +147,19 @@ def test_lines_past_the_limit_are_counted_and_said(eng):
     assert any("after 500" in x["line"] for x in r.data["not_read"])
 
 
+@pytest.mark.parametrize("line", ["Closed Won deals must have an amount of at least 1,000",
+                                  "Deals must have an amount of at least 1,000, where stage is Closed Won"])
+def test_a_scoped_rule_is_shown_back_as_the_user_meant_it(line):
+    r = parse(line)["rules"][0].model_dump(exclude_none=True)
+    assert describe(r) == "deal: where stage = 'Closed Won', every record must have amount >= 1000"
+
+
+def test_a_field_then_on_object_reads_and_a_described_value_does_not():
+    r = parse("Industry cannot be blank on accounts")["rules"]
+    assert [(x.object, x.column, x.operator) for x in r] == [("account", "industry", "is_not_null")]
+    assert parse("Deal names must contain a dash")["rules"] == []
+
+
 def test_a_bulleted_note_with_a_colon_is_read_as_sentences_not_yaml():
     p = parse("- Note: deals must have an amount above 0\n- Every account must have an industry")
     assert sorted(r.object for r in p["rules"]) == ["account", "deal"] and not p["not_read"]
@@ -206,6 +219,13 @@ def test_a_changed_rule_under_a_saved_rule_id_is_not_replaced(eng):
     again = eng.add_guardrails(y % 5000)
     assert again.data["guardrails"] == [] and "already saved" in again.data["not_read"][0]["why"]
     assert eng.chat.entries()[0]["rule"]["value"] == 1000
+
+
+def test_the_same_rule_in_other_words_is_the_same_saved_rule(eng):
+    first = eng.add_guardrails("Deals must have an amount above 0").data["guardrails"]
+    again = eng.add_guardrails("Deal amount must be above 0")
+    assert [g["rule_id"] for g in again.data["guardrails"]] == [g["rule_id"] for g in first]
+    assert not again.data["not_read"]
 
 
 def test_a_second_approval_never_overwrites_the_first(eng):

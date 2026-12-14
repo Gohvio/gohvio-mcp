@@ -169,6 +169,8 @@ def _requirement(field_words: str, rest: str) -> Optional[Dict[str, Any]]:
         vals = _split_list(m.group(1))
         return {"column": field, "operator": "not_in" if neg else "in", "value": vals} if vals else None
     m = re.fullmatch(r"(?:contain|include)s?\s+(.+)", body, re.I)
+    if m and re.match(r"(a|an|the|some)\s", m.group(1), re.I):  # "contain a dash": a description, not a value
+        return None
     if m:
         return {"column": field, "operator": "not_contains" if neg else "contains", "value": _value(m.group(1))}
     m = re.fullmatch(r"(?:equal(?: to)?|=|exactly)?\s*(.+)", body, re.I)
@@ -211,6 +213,10 @@ def parse_sentence(line: str) -> Tuple[Optional[Dict[str, Any]], str]:
         scope_extra.append({"column": f, "operator": "equals", "value": _value(m.group(2))})
         clause = clause[:m.start()].strip()
     clause = re.sub(r"^(every|each|all|any)\s+", "", clause, flags=re.I)
+    # "Industry cannot be blank on accounts" = "accounts industry cannot be blank"
+    tail = re.search(r"\s+(?:on|for)\s+(?:all\s+|every\s+|each\s+)?(\w+)$", clause, re.I)
+    if tail and OBJECT_WORDS.get(tail.group(1).lower()):
+        clause = f"{tail.group(1)} {clause[:tail.start()]}"
     m = re.match(rf"(.+?)\s+{_MODAL}\s+(.+)$", clause, re.I)
     cond = None
     obj: Optional[str] = None
@@ -288,6 +294,11 @@ def _structured(text: str) -> Optional[List[Any]]:
     if looks_like_rule(data):
         return [data]
     return None  # a bulleted list with colons ("- Note: deals must ...") is read as sentences
+
+
+def _body(rule: Dict[str, Any]) -> Dict[str, Any]:
+    """What a rule checks; its wording (name, description) is not part of it."""
+    return {k: v for k, v in rule.items() if k not in ("name", "description")}
 
 
 def _rule_id(rule: Dict[str, Any]) -> str:
@@ -487,7 +498,7 @@ class ChatGuardrails:
                          "rule": rule.model_dump(exclude_none=True)}
                     entries.append(e)
                     by_id[rule.rule_id] = e
-                elif e.get("rule") != rule.model_dump(exclude_none=True):
+                elif _body(e.get("rule") or {}) != _body(rule.model_dump(exclude_none=True)):
                     # never replaced without approval: the saved rule stays as it is
                     parsed["not_read_count"] = parsed.get("not_read_count", 0) + 1
                     parsed["not_read"].append({"line": line[:200], "why": f"a different rule with rule_id "
@@ -540,10 +551,18 @@ def describe(rule: Dict[str, Any]) -> str:
            "is_not_null": "is filled in", "contains": "contains", "not_contains": "does not contain"}
     conds = rule.get("conditions") or [{"column": rule.get("column"), "operator": rule.get("operator"),
                                         "value": rule.get("value")}]
-    parts = []
-    for c in conds:
+    def one(c: Dict[str, Any]) -> str:
         op = c.get("operator")
         v = "" if op in ("is_null", "is_not_null") else f" {c.get('value')!r}"
-        parts.append(f"{c.get('column')} {ops.get(op, op)}{v}")
-    kind = "flags a record where" if rule.get("rule_type") == "flag" else "every record must have"
-    return f"{rule.get('object')}: {kind} " + " and ".join(parts)
+        return f"{c.get('column')} {ops.get(op, op)}{v}"
+
+    obj = rule.get("object")
+    if rule.get("match") == "any" and rule.get("rule_type", "validation") == "validation" and len(conds) > 1 \
+            and all(c.get("operator") in _NEGATE for c in conds[:-1]):
+        # a scoped rule (out of scope, or the requirement): shown as the user wrote it (Dr Strange, 14 Dec 2026)
+        scope = " and ".join(one({**c, "operator": _NEGATE[c["operator"]]}) for c in conds[:-1])
+        return f"{obj}: where {scope}, every record must have {one(conds[-1])}"
+    if rule.get("rule_type") == "flag":
+        return f"{obj}: flags a record where " + " and ".join(one(c) for c in conds)
+    join = " or " if rule.get("match") == "any" else " and "
+    return f"{obj}: every record must have " + join.join(one(c) for c in conds)
