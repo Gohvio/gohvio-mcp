@@ -247,17 +247,20 @@ class LumiEngine:
                                              calculable=kn.default_calculable(term))])
                 entries = [self._dictionary_row(r.term, r.layer)]
                 if r.layer == "community_default":
-                    summary = (f'Using Gohvio\'s standard definition of "{r.term.term}": your business has not '
-                               "defined it. Add it to definitions.yaml to use your own.")
+                    summary = (f'Using Gohvio\'s standard definition of "{r.term.term}": your definitions have no '
+                               "entry with that name. Add it to definitions.yaml to use your own.")
                     if r.term.compute is not None:
                         summary += f" Lumi calculates it as: {r.term.calculation} {kn.standard_note(r.term.term)}".rstrip()
                 else:
                     summary = f'1 approved definition: "{r.term.term}" (approved_by: {show(r.term.approved_by)}).'
-                return self._base("get_data_dictionary", "ok", summary,
+                alike = kn.lookalike(term) if r.layer == "community_default" else None
+                ask = [f'Your business defines "{alike}". If that is what you mean by "{r.term.term}", ask for '
+                       f'"{alike}" instead; this answer uses Gohvio\'s standard definition.'] if alike else []
+                return self._base("get_data_dictionary", "needs_clarification" if ask else "ok", summary,
                                   definitions_applied=self._applied([r.term.term]),
                                   data={"terms": entries, "not_applied": not_applied,
                                         "precedence_conflicts": conflicts},
-                                  questions=kn.term_questions(term))
+                                  questions=ask + kn.term_questions(term))
             written = {dict_core.term_key(t.term) for t in kn.definitions.terms}
             entries = [self._dictionary_row(t, "business") for t in kn.definitions.terms if t.approved]
             not_applied = [self._dictionary_row(t, "business") for t in kn.definitions.terms if not t.approved]
@@ -411,7 +414,7 @@ class LumiEngine:
             if period is None and t.compute.date_field:  # say it: no period means every date counts
                 desc = desc.replace(f", period on {t.compute.date_field}",
                                     f", all {t.compute.date_field} values (no period given)")
-            label = (f"{t.term}, Gohvio's standard definition (your business has not defined {t.term})"
+            label = (f"{t.term}, Gohvio's standard definition (your definitions have no entry named {t.term})"
                      if standard else f"{t.term}, approved_by {show(t.approved_by)}")
             return self._base("reconcile_metrics", "needs_clarification" if q else "partial" if notes else "ok",
                               f'{label} ({desc}): {summary.rstrip(".")}.'

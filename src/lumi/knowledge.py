@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -130,6 +131,26 @@ def show(value: str) -> str:
     cleanly; backslashes and any other control characters are escaped (json). It cannot break out
     of its quotes or start a new line. Structured fields keep the value exactly as written."""
     return json.dumps(" ".join(value.replace('"', "'").split()), ensure_ascii=False)
+
+
+def _alias_words(text: str) -> List[str]:
+    """Words for alias matching: Unicode folded (ＡＲＲ, Cyrillic а), case and punctuation ignored,
+    spelled-out letters joined (A.R.R. -> arr), and a plural s dropped (Clients -> client)."""
+    s = unicodedata.normalize("NFKC", text).casefold().replace("\u0430", "a").replace("\u0440", "r")  # Cyrillic а, р
+    words = re.sub(r"[^\w]+|_", " ", s).split()
+    joined: List[str] = []
+    i = 0
+    while i < len(words):  # join runs of single letters: "a r r" -> "arr"
+        if len(words[i]) == 1:
+            j = i
+            while j < len(words) and len(words[j]) == 1:
+                j += 1
+            joined.append("".join(words[i:j])) if j - i > 1 else joined.append(words[i])
+            i = j
+        else:
+            joined.append(words[i])
+            i += 1
+    return [w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w for w in joined]
 
 
 def approve_question(name: str, has_default: bool, proposed: bool = False, has_value: bool = False,
@@ -321,18 +342,16 @@ class Knowledge:
         return bool(d and d.compute is not None)
 
     def lookalike(self, name: str) -> Optional[str]:
-        """A business term that may mean the same thing under another spelling: the same text after
-        Unicode folding (ＡＲＲ, АRR) or a name whose initials spell it, whatever its kind; or, for
-        number terms only, a name that contains it as a word ("ARR total", not "Customer count")."""
-        def fold(s: str) -> str:
-            s = unicodedata.normalize("NFKC", s).casefold().replace("\u0430", "a").replace("\u0440", "p")
-            return " ".join(s.split())
-        want = fold(name)
+        """A business term that names the same thing as Gohvio's standard term (Emily, 14 Dec 2026):
+        one of the term's fixed aliases in standard_calculations.yaml, as whole words, whatever the
+        entry's kind, ignoring case, plurals and punctuation. Specific on purpose: "Recurring revenue"
+        could be monthly, so only "ARR" and "annual recurring revenue" name ARR."""
+        aliases = [_alias_words(a) for a in self.community.get("standard_aliases", {}).get(dict_core.term_key(name), [])]
+        aliases = aliases or [_alias_words(name)]
         for t in self.definitions.terms:
-            words = fold(t.term).replace("-", " ").split()
-            if fold(t.term) == want or (len(words) > 1 and "".join(w[0] for w in words) == want):
-                return t.term
-            if want in words and (t.kind == "kpi" or t.compute is not None):  # loose match: numbers only
+            words = _alias_words(t.term)
+            # One-word alias: that word. Longer alias: all its words, in any order ("Recurring Revenue, Annual").
+            if any(a and (set(a) <= set(words) if len(a) > 1 else a[0] in words) for a in aliases):
                 return t.term
         return None
 
@@ -383,6 +402,7 @@ def _community() -> Dict[str, Any]:
     # Gohvio's standard calculations: only for standard definitions that describe a number.
     calcs = _load_yaml(COMMUNITY_DIR / "standard_calculations.yaml").get("terms") or {}
     notes: Dict[str, str] = {}  # said with every answer that uses Gohvio's standard calculation
+    aliases: Dict[str, List[str]] = {}  # names that mean this term, so a business's own entry is asked about
     for name, extra in calcs.items():
         key = dict_core.term_key(name)
         if key not in defaults:
@@ -390,9 +410,10 @@ def _community() -> Dict[str, Any]:
         defaults[key] = Term(**{**defaults[key].model_dump(), "kind": "kpi",
                                 "calculation": extra.get("calculation", ""), "compute": extra["compute"]})
         notes[key] = " ".join(str(extra.get("note", "")).split())
+        aliases[key] = [str(a) for a in extra.get("aliases", [name])]
     return {"release": str(manifest.get("release", "0")), "manifest": manifest, "methods": methods,
             "playbooks": dp.DEPARTMENT_PLAYBOOKS, "default_terms": defaults,
-            "standard_notes": notes}
+            "standard_notes": notes, "standard_aliases": aliases}
 
 
 def load(home: Path) -> Knowledge:

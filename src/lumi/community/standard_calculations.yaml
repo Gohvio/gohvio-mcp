@@ -5,6 +5,8 @@
 # Field names are Lumi's canonical names (amount, stage, close_date), mapped from CRM headers.
 terms:
   ARR:
+    # Emily, 14 Dec 2026: specific. "Recurring revenue" could be monthly, so it is not an alias.
+    aliases: [ARR, annual recurring revenue]
     calculation: Sum of Amount on deals whose stage is Closed Won, by close date (booked value; one-time and multi-year amounts count as booked).
     # Emily, 13 Dec 2026: use the Sales (booked) ARR for now and tell the user, every time.
     note: >-
@@ -20,6 +22,7 @@ terms:
       filters: [{field: stage, operator: equals, value: Closed Won}]
       date_field: close_date
   Customer:
+    aliases: [customer, client]
     calculation: Number of deals whose stage is Closed Won, by close date.
     note: >-
       This is Gohvio's standard definition of Customer: it counts won deals, so one account with

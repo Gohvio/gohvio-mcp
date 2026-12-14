@@ -58,7 +58,7 @@ def draft(wf: WorkflowInput, kn: Knowledge, connected: List[Dict[str, Any]]) -> 
             standard_defs.append(r.term.term)
             checks.append(Finding(id=f"v_NOTE_{len(checks)}", kind="validation", cause="CONFLICT_NOTE",
                                   title=f'"{name}" uses Gohvio\'s standard definition ({r.term.calculation}) because '
-                                        "your business has not defined it. " + (kn.standard_note(name) or
+                                        "your definitions have no entry named it. " + (kn.standard_note(name) or
                                         "Add your own to definitions.yaml to change it.")))
         elif r.layer != "business":
             fail("COMMUNITY_DEFAULT", f'"{name}" only has Gohvio\'s standard definition; the business has not defined it.')
