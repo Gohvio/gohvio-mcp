@@ -16,7 +16,7 @@ STEP_TEMPLATES: Dict[str, List[Dict[str, Any]]] = {
         {"do": "report", "why": "Send new and still-open discrepancies to the named owner"},
     ],
     "metric_reconciliation": [
-        {"do": "get_data_dictionary", "why": "Load the approved definition and its version"},
+        {"do": "get_data_dictionary", "why": "Load the definition that applies and its version"},
         {"do": "reconcile_metrics", "why": "Compute the metric in each source with that definition"},
         {"do": "report", "why": "Report each value, the gap and the records behind it"},
     ],
@@ -35,6 +35,7 @@ def draft(wf: WorkflowInput, kn: Knowledge, connected: List[Dict[str, Any]]) -> 
         checks.append(Finding(id=f"v_{code}_{len(checks)}", kind="validation", title=text, cause=code))
 
     defs: List[str] = []
+    standard_defs: List[str] = []  # Gohvio standard calculations: used, labelled, never "approved"
     for name in wf.terms:
         r = kn.term(name)
         unapproved = r.term if r and r.layer == "business" and not r.term.approved else \
@@ -44,12 +45,21 @@ def draft(wf: WorkflowInput, kn: Knowledge, connected: List[Dict[str, Any]]) -> 
         elif unapproved is not None and not (r.layer == "business" and r.term.approved):
             # Defined but unapproved: say so, even when a Gohvio default also exists.
             if unapproved.status == "active":
-                fail("NOT_APPROVED", approve_question(name, dict_core.term_key(name) in kn.community["default_terms"]))
+                fail("NOT_APPROVED", approve_question(name, dict_core.term_key(name) in kn.community["default_terms"],
+                                                      calculable=kn.default_calculable(name)))
             elif unapproved.status == "proposed":
                 fail("NOT_APPROVED", approve_question(name, dict_core.term_key(name) in kn.community["default_terms"],
-                                                      proposed=True, has_value=has_approver_value(unapproved.approved_by)))
+                                                      proposed=True, has_value=has_approver_value(unapproved.approved_by),
+                                                      calculable=kn.default_calculable(name)))
             else:
                 fail("NOT_APPROVED", f'"{name}" is {unapproved.status}, so it is not approved.')
+        elif r.layer != "business" and r.term.compute is not None and wf.kind == "metric_reconciliation":
+            # Gohvio's standard calculation (Emily, 13 Dec 2026): usable, and said every time.
+            standard_defs.append(r.term.term)
+            checks.append(Finding(id=f"v_NOTE_{len(checks)}", kind="validation", cause="CONFLICT_NOTE",
+                                  title=f'"{name}" uses Gohvio\'s standard definition ({r.term.calculation}) because '
+                                        "your business has not defined it. " + (kn.standard_note(name) or
+                                        "Add your own to definitions.yaml to change it.")))
         elif r.layer != "business":
             fail("COMMUNITY_DEFAULT", f'"{name}" only has Gohvio\'s standard definition; the business has not defined it.')
         elif conflict := kn.term_conflict(name):
@@ -86,16 +96,19 @@ def draft(wf: WorkflowInput, kn: Knowledge, connected: List[Dict[str, Any]]) -> 
         name=wf.name, objective=wf.objective,
         trigger={"type": wf.trigger, "detail": wf.schedule or "manual"},
         data_sources=[{"system": s.system, "object": s.object, "access_needed": "read_only"} for s in wf.sources],
-        definitions_required=defs or list(wf.terms),
+        definitions_required=defs + [f"{d} (Gohvio standard)" for d in standard_defs] or list(wf.terms),
         steps=[{"n": i + 1, **st} for i, st in enumerate(STEP_TEMPLATES[wf.kind])],
-        validation_rules=[f"guardrail:{r}" for r in rule_ids] + [f"definition approved: {d}" for d in defs],
+        validation_rules=[f"guardrail:{r}" for r in rule_ids] + [f"definition approved: {d}" for d in defs]
+                         + [f"Gohvio standard definition (not defined by your business): {d}" for d in standard_defs],
         expected_outputs=[{"type": "report", "to": wf.notify or "the workflow owner (to be named)"}],
         schedule_proposed=wf.schedule if wf.trigger == "schedule" else None,
         failure_conditions=["a source is not connected or refuses the credential",
-                            "a required definition is missing, changed or not approved",
+                            "a required definition is missing or changed, or a business definition is not approved",
                             "no shared key between sources (discrepancy check)",
                             "a source exceeds 10,000 records (pull refused, never partial)"],
-        approvals=[{"step": "activate this workflow", "who": "the business owner of each definition used"},
+        approvals=[{"step": "activate this workflow", "who": "the business owner of each definition used"
+                    + (" (Gohvio's standard definitions have no business owner: the person who activates it)"
+                       if standard_defs else "")},
                    {"step": "any change to a source system", "who": "two people (not available in this version)"}],
         execution_permissions={"level": "L2 propose", "writes": False, "sends": False,
                                "note": "This server cannot run, schedule or activate workflows."},

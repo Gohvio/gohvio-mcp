@@ -132,7 +132,8 @@ def show(value: str) -> str:
     return json.dumps(" ".join(value.replace('"', "'").split()), ensure_ascii=False)
 
 
-def approve_question(name: str, has_default: bool, proposed: bool = False, has_value: bool = False) -> str:
+def approve_question(name: str, has_default: bool, proposed: bool = False, has_value: bool = False,
+                     calculable: bool = True) -> str:
     """What the user is told about a definition that is not approved (Emily, 13 Dec 2026).
     The one message for every tool: approve it, or use Gohvio's standard definition, or add your own."""
     if proposed:
@@ -140,8 +141,11 @@ def approve_question(name: str, has_default: bool, proposed: bool = False, has_v
             ("." if has_value else " and put who approved it in approved_by.")
     else:
         ask = f'"{name}" is not approved yet. To use it, put who approved it in approved_by.'
-    if has_default:
+    if has_default and calculable:
         return ask + " To use Gohvio's standard definition instead, delete your entry from definitions.yaml."
+    if has_default:  # Gohvio's standard definition of this term is text only (no calculation)
+        return ask + (f' Gohvio\'s standard definition of "{name}" explains the term but has no calculation, '
+                      "so your own approved definition is needed to calculate it.")
     return ask + f' Gohvio has no standard definition of "{name}", so your own approved definition is needed.'
 
 
@@ -287,7 +291,8 @@ class Knowledge:
                     lead = f'"{name}" {why}, so it is not applied'
                 question = f"{lead}. {fix}" if win is None and not approved else f"{lead}; {applies}. {fix}"
                 if len(ts) == 1:  # the one message every tool uses
-                    question = approve_question(name, bool(default), proposed, has_approver_value(t.approved_by))
+                    question = approve_question(name, bool(default), proposed, has_approver_value(t.approved_by),
+                                                calculable=self.default_calculable(name))
                 add(name, ["business (not approved)"] + (["business"] if approved else
                                                           ["community_default"] if default else []),
                     win, f"This entry {why}, so it is not applied; {applies}.", question)
@@ -305,6 +310,30 @@ class Knowledge:
                 add(f"field {f}", ["business", "business"], None, "Two approved systems of record; neither is used.",
                     f'Field "{f}" has more than one system of record: {", ".join(who)}. Which one wins?')
         return out
+
+    def standard_note(self, name: str) -> str:
+        """What the user is told whenever Gohvio's standard calculation of this term is used."""
+        return self.community.get("standard_notes", {}).get(dict_core.term_key(name), "")
+
+    def default_calculable(self, name: str) -> bool:
+        """Whether Gohvio's standard definition of this term has a calculation."""
+        d = self.community["default_terms"].get(dict_core.term_key(name))
+        return bool(d and d.compute is not None)
+
+    def lookalike(self, name: str) -> Optional[str]:
+        """A business term that may mean the same thing under another spelling: a close name, the
+        same text after Unicode folding (ＡＲＲ, АRR), the name as a word in it, or its initials."""
+        def fold(s: str) -> str:
+            s = unicodedata.normalize("NFKC", s).casefold().replace("\u0430", "a").replace("\u0440", "p")
+            return " ".join(s.split())
+        want = fold(name)
+        for t in self.definitions.terms:
+            if t.kind != "kpi" and t.compute is None:  # only numbers can stand in for a number
+                continue
+            words = fold(t.term).replace("-", " ").split()
+            if fold(t.term) == want or want in words or (len(words) > 1 and "".join(w[0] for w in words) == want):
+                return t.term
+        return None
 
     def suggest(self, name: str) -> Optional[str]:
         import difflib
@@ -350,8 +379,19 @@ def _community() -> Dict[str, Any]:
                 defaults[dict_core.term_key(t)] = Term(
                     term=t, kind="definition", definition=r.get("description", ""),
                     status="active", departments=[d for d in r.get("departments", [])])
+    # Gohvio's standard calculations: only for standard definitions that describe a number.
+    calcs = _load_yaml(COMMUNITY_DIR / "standard_calculations.yaml").get("terms") or {}
+    notes: Dict[str, str] = {}  # said with every answer that uses Gohvio's standard calculation
+    for name, extra in calcs.items():
+        key = dict_core.term_key(name)
+        if key not in defaults:
+            raise KnowledgeError(f'standard_calculations.yaml names "{name}", which is not a Gohvio standard definition.')
+        defaults[key] = Term(**{**defaults[key].model_dump(), "kind": "kpi",
+                                "calculation": extra.get("calculation", ""), "compute": extra["compute"]})
+        notes[key] = " ".join(str(extra.get("note", "")).split())
     return {"release": str(manifest.get("release", "0")), "manifest": manifest, "methods": methods,
-            "playbooks": dp.DEPARTMENT_PLAYBOOKS, "default_terms": defaults}
+            "playbooks": dp.DEPARTMENT_PLAYBOOKS, "default_terms": defaults,
+            "standard_notes": notes}
 
 
 def load(home: Path) -> Knowledge:

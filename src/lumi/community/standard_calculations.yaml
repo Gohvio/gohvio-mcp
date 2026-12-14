@@ -1,0 +1,32 @@
+# Layer 1 · Community release. How Lumi calculates the Gohvio standard definitions that
+# describe a number (Emily, 13 Dec 2026: a business that has not written its own definition
+# may use Gohvio's standard one). Used only when the business has NO entry for the term;
+# a business entry, approved or not, always comes first. Every answer that uses one says so.
+# Field names are Lumi's canonical names (amount, stage, close_date), mapped from CRM headers.
+terms:
+  ARR:
+    calculation: Sum of Amount on deals whose stage is Closed Won, by close date (booked value; one-time and multi-year amounts count as booked).
+    # Emily, 13 Dec 2026: use the Sales (booked) ARR for now and tell the user, every time.
+    note: >-
+      This is Gohvio's Sales definition of ARR (booked value), not recognised revenue. It adds the
+      full Amount of every Closed Won deal, including one-time fees and multi-year totals, so it can
+      be higher than the recurring revenue your Finance team reports. Businesses define ARR
+      differently, and there is no single right answer. To use your own, add ARR with approved_by
+      to definitions.yaml.
+    compute:
+      object: deal
+      aggregate: sum
+      measure: amount
+      filters: [{field: stage, operator: equals, value: Closed Won}]
+      date_field: close_date
+  Customer:
+    calculation: Number of deals whose stage is Closed Won, by close date.
+    note: >-
+      This is Gohvio's standard definition of Customer: it counts won deals, so one account with
+      three won deals counts three times. Businesses define Customer differently; to use your own,
+      add Customer with approved_by to definitions.yaml.
+    compute:
+      object: deal
+      aggregate: count
+      filters: [{field: stage, operator: equals, value: Closed Won}]
+      date_field: close_date
