@@ -12,7 +12,7 @@ from conftest import DATA
 from lumi.contracts import Period, SourceRef, WorkflowInput
 
 YEAR = Period(start="2026-01-01", end="2026-12-31")
-LABEL = "Gohvio's standard definition (your business has not defined"
+LABEL = "Gohvio's standard definition (your definitions have no entry named"
 
 
 def _engine(home):
@@ -97,7 +97,7 @@ def test_a_workflow_can_reconcile_a_standard_definition_and_says_so(home):
     assert not any(c.cause == "COMMUNITY_DEFAULT" for c in r.findings)
     assert any("uses Gohvio's standard definition" in c.title for c in r.findings)
     rules = r.data["workflow"]["validation_rules"]
-    assert "Gohvio standard definition (not defined by your business): ARR" in rules
+    assert "Gohvio standard definition (your definitions have no entry named ARR): ARR" in rules
     assert not any(x.startswith("definition approved") for x in rules)
 
 
@@ -178,10 +178,64 @@ def test_no_period_is_said_and_a_count_gap_is_whole(home, deals):
     assert "Gap -1 (" in e.reconcile_metrics("Customer", list(deals), YEAR).summary
 
 
-def test_a_non_number_term_with_a_similar_name_is_not_a_lookalike(home, deals):
+def test_any_entry_naming_customer_or_client_is_asked_about(home, deals):
+    """Emily, 14 Dec 2026: customers should match client; plurals and punctuation ignored. A wrong
+    match only adds a question; a miss would wrongly say the business has not defined Customer."""
     p = home / "business/definitions.yaml"
     d = yaml.safe_load(p.read_text())
-    d["terms"].append({"term": "Customer count", "definition": "A note about how we count customers"})
+    d["terms"].append({"term": "Clients", "definition": "Who pays us"})
     p.write_text(yaml.safe_dump(d))
     r = _engine(home).reconcile_metrics("Customer", list(deals), YEAR)
-    assert not any("Your business defines" in q for q in r.questions)
+    assert any('Your business defines "Clients"' in q for q in r.questions)
+
+
+@pytest.mark.parametrize("name", ["Annual Recurring Revenue", "Annual recurring revenue (ARR)", "Total ARR", "A.R.R.",
+                                  "\uff21\uff32\uff32", "\u0410RR"])
+def test_a_plainly_written_lookalike_is_still_asked_about(home, deals, name):
+    """Hulk, round 3: a business entry with only term, definition and approved_by (kind "definition")
+    under another spelling of ARR must still be pointed out, not passed over for the standard."""
+    p = home / "business/definitions.yaml"
+    d = yaml.safe_load(p.read_text())
+    d["terms"] = [t for t in d["terms"] if t["term"] != "ARR"]
+    d["terms"].append({"term": name, "definition": "Our recurring revenue", "approved_by": "CFO"})
+    p.write_text(yaml.safe_dump(d))
+    r = _engine(home).reconcile_metrics("ARR", list(deals), YEAR)
+    assert any(f'Your business defines "{name}"' in q for q in r.questions)
+
+
+@pytest.mark.parametrize("name", ["Recurring revenue", "MRR", "Annual Run Rate", "Revenue"])
+def test_recurring_revenue_is_not_taken_for_arr(home, deals, name):
+    """Emily, 14 Dec 2026: "recurring revenue could refer to monthly. ARR = annual recurring revenue."
+    These entries are not ARR, so Lumi does not ask about them; it uses the standard, labelled."""
+    p = home / "business/definitions.yaml"
+    d = yaml.safe_load(p.read_text())
+    d["terms"] = [t for t in d["terms"] if t["term"] != "ARR"]
+    d["terms"].append({"term": name, "definition": "Our own", "approved_by": "CFO"})
+    p.write_text(yaml.safe_dump(d))
+    r = _engine(home).reconcile_metrics("ARR", list(deals), YEAR)
+    assert LABEL in r.summary and not any("Your business defines" in q for q in r.questions)
+
+
+def test_the_dictionary_also_asks_about_an_alias(home):
+    p = home / "business/definitions.yaml"
+    d = yaml.safe_load(p.read_text())
+    d["terms"] = [x for x in d["terms"] if x["term"] != "ARR"]
+    d["terms"].append({"term": "Annual Recurring Revenue", "definition": "Ours", "approved_by": "CFO"})
+    p.write_text(yaml.safe_dump(d))
+    r = _engine(home).get_data_dictionary("ARR")
+    assert r.status == "needs_clarification" and any('Your business defines "Annual Recurring Revenue"' in q
+                                                     for q in r.questions)
+
+
+@pytest.mark.parametrize("term,name", [("ARR", "Annual Recurring Revenue"), ("Customer", "Client")])
+def test_a_workflow_draft_asks_about_an_alias_too(home, term, name):
+    """Hulk, 14 Dec 2026: every tool asks the same question about an alias, workflows included."""
+    p = home / "business/definitions.yaml"
+    d = yaml.safe_load(p.read_text())
+    d["terms"] = [x for x in d["terms"] if x["term"] != term]
+    d["terms"].append({"term": name, "definition": "Ours", "approved_by": "CFO"})
+    p.write_text(yaml.safe_dump(d))
+    r = _engine(home).draft_workflow(WorkflowInput(
+        name="Monthly check", objective="Monthly reconciliation", kind="metric_reconciliation", terms=[term],
+        sources=[SourceRef(system="file", object="deal", path=str(DATA / "hubspot_deals.csv"))]))
+    assert r.status == "needs_clarification" and any(f'Your business defines "{name}"' in q for q in r.questions)

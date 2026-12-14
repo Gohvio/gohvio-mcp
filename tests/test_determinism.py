@@ -30,5 +30,5 @@ def test_reconcile_is_deterministic(home, deals):
 def test_results_record_versions_for_reproducibility(engine, deals):
     r = engine.reconcile_metrics("ARR", list(deals))
     v = r.versions
-    assert v.lumi_mcp and v.community == "2026.12.1" and len(v.core_commit) == 12
+    assert v.lumi_mcp and v.community == "2026.12.2" and len(v.core_commit) == 12
     assert v.business_rules.startswith("v3/1#") and v.terms == {"ARR": 2}

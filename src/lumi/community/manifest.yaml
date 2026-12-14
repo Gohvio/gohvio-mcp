@@ -1,6 +1,6 @@
 # Layer 1 · Community release. Changed only through a reviewed, tested pull request
 # (CONTRIBUTING.md). Businesses adopt a release by upgrading; nothing auto-adopts.
-release: "2026.12.1"
+release: "2026.12.2"
 license: Apache-2.0
 contents:
   methods: src/lumi/community/methods/*.yaml

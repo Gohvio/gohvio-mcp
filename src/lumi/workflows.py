@@ -58,8 +58,11 @@ def draft(wf: WorkflowInput, kn: Knowledge, connected: List[Dict[str, Any]]) -> 
             standard_defs.append(r.term.term)
             checks.append(Finding(id=f"v_NOTE_{len(checks)}", kind="validation", cause="CONFLICT_NOTE",
                                   title=f'"{name}" uses Gohvio\'s standard definition ({r.term.calculation}) because '
-                                        "your business has not defined it. " + (kn.standard_note(name) or
+                                        f'your definitions have no entry named "{r.term.term}". ' + (kn.standard_note(name) or
                                         "Add your own to definitions.yaml to change it.")))
+            if alike := kn.lookalike(name):  # same question as reconcile_metrics and get_data_dictionary
+                fail("LOOKALIKE", f'Your business defines "{alike}". If that is what you mean by "{r.term.term}", '
+                                  f'use "{alike}" in this workflow instead; otherwise it uses Gohvio\'s standard definition.')
         elif r.layer != "business":
             fail("COMMUNITY_DEFAULT", f'"{name}" only has Gohvio\'s standard definition; the business has not defined it.')
         elif conflict := kn.term_conflict(name):
@@ -99,7 +102,7 @@ def draft(wf: WorkflowInput, kn: Knowledge, connected: List[Dict[str, Any]]) -> 
         definitions_required=defs + [f"{d} (Gohvio standard)" for d in standard_defs] or list(wf.terms),
         steps=[{"n": i + 1, **st} for i, st in enumerate(STEP_TEMPLATES[wf.kind])],
         validation_rules=[f"guardrail:{r}" for r in rule_ids] + [f"definition approved: {d}" for d in defs]
-                         + [f"Gohvio standard definition (not defined by your business): {d}" for d in standard_defs],
+                         + [f"Gohvio standard definition (your definitions have no entry named {d}): {d}" for d in standard_defs],
         expected_outputs=[{"type": "report", "to": wf.notify or "the workflow owner (to be named)"}],
         schedule_proposed=wf.schedule if wf.trigger == "schedule" else None,
         failure_conditions=["a source is not connected or refuses the credential",
