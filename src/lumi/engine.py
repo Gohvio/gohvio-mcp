@@ -243,7 +243,8 @@ class LumiEngine:
                                  if not declined and (d := kn.community["default_terms"].get(dict_core.term_key(term)))
                                  else {})},
                         questions=[] if declined else kn.term_questions(term) or [
-                            approve_question(term, bool(kn.community["default_terms"].get(dict_core.term_key(term))))])
+                            approve_question(term, bool(kn.community["default_terms"].get(dict_core.term_key(term))),
+                                             calculable=kn.default_calculable(term))])
                 entries = [self._dictionary_row(r.term, r.layer)]
                 if r.layer == "community_default":
                     summary = (f'Using Gohvio\'s standard definition of "{r.term.term}": your business has not '
@@ -358,14 +359,16 @@ class LumiEngine:
                 return self._base("reconcile_metrics", "needs_clarification",
                                   f'"{t.term}" is proposed in this business; nothing was calculated.',
                                   questions=[approve_question(t.term, dict_core.term_key(t.term) in kn.community["default_terms"],
-                                                              proposed=True, has_value=has_approver_value(t.approved_by))])
+                                                              proposed=True, has_value=has_approver_value(t.approved_by),
+                                                              calculable=kn.default_calculable(t.term))])
             conflict = kn.term_conflict(t.term)
             if not standard and (conflict or not t.approved or t.compute is None):
                 why = "has conflicting definitions" if conflict else \
                     "is not approved (no approver)" if not t.approved else "has no compute block"
                 return self._base("reconcile_metrics", "needs_clarification", f'"{t.term}" {why}; nothing was calculated.',
                                   questions=[conflict or (approve_question(t.term, dict_core.term_key(t.term)
-                                                                           in kn.community["default_terms"])
+                                                                           in kn.community["default_terms"],
+                                                                           calculable=kn.default_calculable(t.term))
                                                           if not t.approved else '') or f'Give "{t.term}" a compute block (object, '
                                              "aggregate, measure, filters, date_field)."])
             if any(s.object != t.compute.object for s in sources):
@@ -381,6 +384,9 @@ class LumiEngine:
                     n.append(f"{tb.name}: no record matches Gohvio's standard definition of {t.term} "
                              f"({metrics.describe(t.compute)}), so no total is given. If your CRM names that stage "
                              "differently, add your own definition to definitions.yaml.")
+                elif calc.records == 0 and any("is blank or unreadable" in x for x in n):
+                    # Nothing counted only because dates are missing: missing data, never a 0 total.
+                    calc.value = None
                 calcs.append(calc); notes += n; subs.append(sub)
             findings: List[Finding] = []
             causes: List[Any] = []
@@ -389,11 +395,15 @@ class LumiEngine:
                 gap = round(calcs[1].value - calcs[0].value, 2)
                 findings, causes, extra = self._explain_gap(t, sources, tables, subs, period)
                 notes += extra
-            summary = "; ".join(f"{c.source}: " + (f"{c.value:,.2f}" if c.value is not None else "no total")
+            fmt = "{:,.0f}" if t.compute.aggregate != "sum" else "{:,.2f}"
+            summary = "; ".join(f"{c.source}: " + (fmt.format(c.value) if c.value is not None else "no total")
                                 + f" from {c.records} records" for c in calcs)
             if gap is not None:
                 summary += f". Gap {gap:+,.2f} ({calcs[1].source} minus {calcs[0].source})."
-            q = [n for n in notes if "currenc" in n or "no record matches Gohvio" in n]
+            q = [n for n in notes if "currenc" in n or "no record matches Gohvio" in n or "counted as 0" in n]
+            if standard and (alike := kn.lookalike(term)) and dict_core.term_key(alike) != dict_core.term_key(term):
+                q.append(f'Your business defines "{alike}". If that is what you mean by "{t.term}", ask for "{alike}" '
+                         f"instead; this answer uses Gohvio's standard definition of {t.term}.")
             label = (f"{t.term}, Gohvio's standard definition (your business has not defined {t.term})"
                      if standard else f"{t.term}, approved_by {show(t.approved_by)}")
             return self._base("reconcile_metrics", "needs_clarification" if q else "partial" if notes else "ok",

@@ -45,10 +45,12 @@ def draft(wf: WorkflowInput, kn: Knowledge, connected: List[Dict[str, Any]]) -> 
         elif unapproved is not None and not (r.layer == "business" and r.term.approved):
             # Defined but unapproved: say so, even when a Gohvio default also exists.
             if unapproved.status == "active":
-                fail("NOT_APPROVED", approve_question(name, dict_core.term_key(name) in kn.community["default_terms"]))
+                fail("NOT_APPROVED", approve_question(name, dict_core.term_key(name) in kn.community["default_terms"],
+                                                      calculable=kn.default_calculable(name)))
             elif unapproved.status == "proposed":
                 fail("NOT_APPROVED", approve_question(name, dict_core.term_key(name) in kn.community["default_terms"],
-                                                      proposed=True, has_value=has_approver_value(unapproved.approved_by)))
+                                                      proposed=True, has_value=has_approver_value(unapproved.approved_by),
+                                                      calculable=kn.default_calculable(name)))
             else:
                 fail("NOT_APPROVED", f'"{name}" is {unapproved.status}, so it is not approved.')
         elif r.layer != "business" and r.term.compute is not None and wf.kind == "metric_reconciliation":
@@ -100,10 +102,12 @@ def draft(wf: WorkflowInput, kn: Knowledge, connected: List[Dict[str, Any]]) -> 
         expected_outputs=[{"type": "report", "to": wf.notify or "the workflow owner (to be named)"}],
         schedule_proposed=wf.schedule if wf.trigger == "schedule" else None,
         failure_conditions=["a source is not connected or refuses the credential",
-                            "a required definition is missing, changed or not approved",
+                            "a required definition is missing or changed, or a business definition is not approved",
                             "no shared key between sources (discrepancy check)",
                             "a source exceeds 10,000 records (pull refused, never partial)"],
-        approvals=[{"step": "activate this workflow", "who": "the business owner of each definition used"},
+        approvals=[{"step": "activate this workflow", "who": "the business owner of each definition used"
+                    + (" (Gohvio's standard definitions have no business owner: the person who activates it)"
+                       if standard_defs else "")},
                    {"step": "any change to a source system", "who": "two people (not available in this version)"}],
         execution_permissions={"level": "L2 propose", "writes": False, "sends": False,
                                "note": "This server cannot run, schedule or activate workflows."},

@@ -105,3 +105,55 @@ def test_an_empty_period_is_a_true_zero_not_a_stage_problem(home, deals):
     r = _engine(home).reconcile_metrics("ARR", list(deals), Period(start="2025-01-01", end="2025-03-31"))
     assert [c.value for c in r.calculations] == [0.0, 0.0]
     assert not any("no record matches" in q for q in r.questions)
+
+
+def test_a_text_only_standard_term_is_not_offered_as_a_calculation(home):
+    p = home / "business/definitions.yaml"
+    d = yaml.safe_load(p.read_text())
+    d["terms"].append({"term": "Lead source", "definition": "Where the lead came from"})
+    p.write_text(yaml.safe_dump(d))
+    q = _engine(home).get_data_dictionary("Lead source").questions
+    assert any("explains the term but has no calculation" in x for x in q)
+    assert not any("delete your entry" in x for x in q)
+
+
+def test_customer_is_shown_as_a_whole_count(home, deals):
+    r = _engine(home).reconcile_metrics("Customer", list(deals), YEAR)
+    assert ".00" not in r.summary.split(":", 1)[1].split("Gap")[0]
+
+
+def _one_file(home, tmp_path, text):
+    f = tmp_path / "deals_edit.csv"
+    f.write_text(text)
+    (home / "sources.yaml").write_text(f"files:\n  allowed_paths: ['{DATA}', '{tmp_path}']\n")
+    return [SourceRef(system="file", object="deal", path=str(f))]
+
+
+def test_blank_close_dates_are_missing_data_not_a_zero(home, tmp_path):
+    _drop(home, "ARR")
+    lines = (DATA / "hubspot_deals.csv").read_text().splitlines()
+    rows = [lines[0]] + [",".join(c if i != 4 else "" for i, c in enumerate(l.split(","))) for l in lines[1:]]
+    src = _one_file(home, tmp_path, "\n".join(rows) + "\n")
+    r = _engine(home).reconcile_metrics("ARR", src, YEAR)
+    assert r.calculations[0].value is None
+
+
+def test_an_unreadable_amount_counted_as_zero_is_said_in_the_answer(home, tmp_path):
+    _drop(home, "ARR")
+    text = (DATA / "hubspot_deals.csv").read_text().replace(",11000,", ",n/a,", 1)
+    src = _one_file(home, tmp_path, text)
+    r = _engine(home).reconcile_metrics("ARR", src, YEAR)
+    assert any("counted as 0" in q for q in r.questions)
+
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize("name", ["ARR total", "Annual Recurring Revenue", "\uff21\uff32\uff32", "\u0410RR"])
+def test_a_business_term_with_a_similar_name_is_pointed_out(home, deals, name):
+    p = home / "business/definitions.yaml"
+    d = yaml.safe_load(p.read_text())
+    next(t for t in d["terms"] if t["term"] == "ARR")["term"] = name
+    p.write_text(yaml.safe_dump(d))
+    r = _engine(home).reconcile_metrics("ARR", list(deals), YEAR)
+    assert LABEL in r.summary and any(f'Your business defines "{name}"' in q for q in r.questions)

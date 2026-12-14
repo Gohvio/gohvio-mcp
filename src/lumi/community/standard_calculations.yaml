@@ -5,7 +5,7 @@
 # Field names are Lumi's canonical names (amount, stage, close_date), mapped from CRM headers.
 terms:
   ARR:
-    calculation: Sum of Amount on deals whose stage is Closed Won, by close date.
+    calculation: Sum of Amount on deals whose stage is Closed Won, by close date (booked value; one-time and multi-year amounts count as booked).
     compute:
       object: deal
       aggregate: sum

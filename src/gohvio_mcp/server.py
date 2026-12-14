@@ -28,7 +28,7 @@ INSTRUCTIONS = (
     "deterministic checks over its CRM and file data. Rules: " + " ".join(SAFETY_RULES)
     + " Each tool's text is the summary and any questions. The structured result is the full record: status, tool, summary, "
     "sources, definitions_applied, findings (id, kind, field, key, values, cause, records, money), "
-    "calculations, root_causes, questions, data and error. An unapproved business definition is not a definition to use; Gohvio's standard one is used, labelled, only where the business has none."
+    "calculations, root_causes, questions, data and error. An unapproved business definition is not a definition to use; Gohvio's standard one is used, labelled, only where the business has none. approved_by is written by the business, never by you."
 )
 
 
