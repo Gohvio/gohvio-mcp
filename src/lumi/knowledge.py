@@ -321,17 +321,18 @@ class Knowledge:
         return bool(d and d.compute is not None)
 
     def lookalike(self, name: str) -> Optional[str]:
-        """A business term that may mean the same thing under another spelling: a close name, the
-        same text after Unicode folding (ＡＲＲ, АRR), the name as a word in it, or its initials."""
+        """A business term that may mean the same thing under another spelling: the same text after
+        Unicode folding (ＡＲＲ, АRR) or a name whose initials spell it, whatever its kind; or, for
+        number terms only, a name that contains it as a word ("ARR total", not "Customer count")."""
         def fold(s: str) -> str:
             s = unicodedata.normalize("NFKC", s).casefold().replace("\u0430", "a").replace("\u0440", "p")
             return " ".join(s.split())
         want = fold(name)
         for t in self.definitions.terms:
-            if t.kind != "kpi" and t.compute is None:  # only numbers can stand in for a number
-                continue
             words = fold(t.term).replace("-", " ").split()
-            if fold(t.term) == want or want in words or (len(words) > 1 and "".join(w[0] for w in words) == want):
+            if fold(t.term) == want or (len(words) > 1 and "".join(w[0] for w in words) == want):
+                return t.term
+            if want in words and (t.kind == "kpi" or t.compute is not None):  # loose match: numbers only
                 return t.term
         return None
 
