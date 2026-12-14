@@ -177,6 +177,6 @@ def from_records(records: List[Dict[str, Any]], obj: str, label: str) -> Table:
                                      "Pass records as a list of objects, e.g. [{\"Domain\": \"acme.example\"}].")
         clean.append({str(k)[:120]: (v if v is None or isinstance(v, (str, int, float, bool)) else str(v))
                       for k, v in r.items()})
-    df = pd.DataFrame(clean)
+    df = pd.DataFrame(clean).replace({"": None})  # blank means missing, the same as in a file
     system = detect_system(df, label)
     return canonicalise(df, system, obj, f"{system} (records)", [])

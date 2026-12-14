@@ -167,13 +167,15 @@ class LumiEngine:
                     idx = res.get("violation_indices", [])
                     row.update(failing_records=int(res.get("violations", len(idx))), checked_records=int(len(t.frame)),
                                # the record's own ID in its system, so the user can find it there
-                               examples=[disc._meta(t, i, "source_id") or f"row {i + 1}" for i in idx[:examples]])
+                               examples=[clip(disc._meta(t, i, "source_id") or f"row {i + 1}", 120) for i in idx[:examples]])
                 out.append(row)
         failures = sum(r.get("failing_records", 0) for r in out)
         ran = [r for r in out if "not_checked" not in r]
         unchecked = len(out) - len(ran)
         if not out:
             note = "No guardrails apply to these records."
+        elif not ran:
+            note = f"Guardrails: nothing could be checked; {unchecked} rule(s) need columns these records don't have."
         else:  # per rule and source: one record failing two rules is two failures
             note = (f"Guardrails, on every record read: {failures} failure(s) across {len(ran)} rule check(s)"
                     + (f"; {unchecked} not checked (missing columns)" if unchecked else "") + ".")
@@ -186,32 +188,37 @@ class LumiEngine:
             if not 1 <= len(sources) <= MAX_CHECK_SOURCES:
                 raise ConnectorError("INVALID_INPUT", f"Pass 1 to {MAX_CHECK_SOURCES} sources (got {len(sources)}).",
                                      "Check one source, or up to four at a time; run again for more.")
+            dumps = [s.model_dump() for s in sources]
+            if any(d in dumps[:i] for i, d in enumerate(dumps)):
+                raise ConnectorError("INVALID_INPUT", "The same source was passed more than once.",
+                                     "Pass each source once.")
             tables = [self.inst.load(s) for s in sources]
+            names = [t.name for t in tables]
+            if len(set(names)) < len(names):
+                raise ConnectorError("INVALID_INPUT", "Two sources have the same name, so their results could not "
+                                     "be told apart.", "Give each records source its own label.")
             gr = self._guardrail_check(tables, examples=10)
             rows = gr["results"]
-            drafts = len(self.chat.drafts())
-            draft_note = (f" {drafts} draft guardrail(s) from the chat are not applied until approved."
-                          if drafts else "")
-            if not rows:
-                objs = ", ".join(sorted({t.object for t in tables}))
-                return self._base("check_guardrails", "needs_clarification",
-                                  f"No guardrails apply to {objs} records, so nothing was checked.{draft_note}",
-                                  sources=[self._used(t) for t in tables],
-                                  questions=["Which rules should these records meet? Paste them in the chat "
-                                             "(add_guardrails) or add them to business/guardrails.yaml."],
-                                  data={"guardrails": []})
+            bare = sorted({t.object for t in tables if not self.kn.rules_for(t.object)})
             failing = sorted((r for r in rows if r.get("failing_records")), key=lambda r: -r["failing_records"])
-            top = " ".join(f"{r['name']} ({r['source']}): {r['failing_records']} of {r['checked_records']} records."
-                           for r in failing[:5])
-            more = f" {len(failing) - 5} more failing rule(s) in `guardrails`." if len(failing) > 5 else ""
-            unchecked = any("not_checked" in r for r in rows)
-            return self._base("check_guardrails", "partial" if unchecked else "ok",
-                              f"{gr['summary']} {top}{more}{draft_note}".replace("  ", " ").strip(),
+            drafts = len(self.chat.drafts())
+            parts = [gr["summary"]] if rows else []
+            parts += [f"{r['name']} ({r['source']}): {r['failing_records']} of {r['checked_records']} records."
+                      for r in failing[:5]]
+            if len(failing) > 5:
+                parts.append(f"{len(failing) - 5} more failing rule(s) in `guardrails`.")
+            if bare:  # never an all-clear for records no rule looked at
+                parts.append(f"No guardrails apply to {', '.join(bare)} records, so they were not checked.")
+            if drafts:
+                parts.append(f"{drafts} draft guardrail(s) from the chat are not applied until approved.")
+            unchecked = [f"{r['source']}: {r['not_checked']}" for r in rows if "not_checked" in r]
+            status = "needs_clarification" if bare else "partial" if unchecked else "ok"
+            q = ([f"Which rules should {', '.join(bare)} records meet? Paste them in the chat (add_guardrails) or "
+                  "add them to business/guardrails.yaml."] if bare else [])
+            return self._base("check_guardrails", status, " ".join(parts), questions=q,
                               sources=[self._used(t) for t in tables],
                               untrusted_content=[f for t in tables for f in scan_untrusted(t.frame, t.name)],
-                              certainty=Certainty(not_covered=[f"{r['name']} ({r['source']}): {r['not_checked']}"
-                                                               for r in rows if "not_checked" in r]),
-                              data={"guardrails": rows})
+                              certainty=Certainty(not_covered=unchecked), data={"guardrails": rows})
         return self._run("check_guardrails", {"sources": [s.model_dump() for s in sources]}, go)
 
     # ---------- 1. business context ----------
@@ -749,7 +756,7 @@ class LumiEngine:
             q = [f"No chat guardrail with rule_id {', '.join(missing)}. Run get_business_context to see the drafts."] \
                 if missing else []
             summary = (f"{len(done)} guardrail(s) approved by {show(approved_by)}; Lumi applies them from now on in "
-                       "identify_discrepancies, reconcile_metrics and investigate_discrepancy. " if done else
+                       "check_guardrails, identify_discrepancies, reconcile_metrics and investigate_discrepancy. " if done else
                        "No guardrail was approved. ")
             summary += "".join(f"{e['rule_id']} was already approved by {show(e.get('approved_by', ''))}; "
                                "that approval is kept. " for e in already) + self.chat.persistence()
