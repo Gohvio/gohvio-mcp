@@ -5,6 +5,7 @@ not, still comes first. Expected values are counted from the demo CSVs, not type
 import csv
 from pathlib import Path
 
+import pytest
 import yaml
 
 from conftest import DATA
@@ -136,6 +137,7 @@ def test_blank_close_dates_are_missing_data_not_a_zero(home, tmp_path):
     src = _one_file(home, tmp_path, "\n".join(rows) + "\n")
     r = _engine(home).reconcile_metrics("ARR", src, YEAR)
     assert r.calculations[0].value is None
+    assert any("no total is given because close_date is blank" in q for q in r.questions)
 
 
 def test_an_unreadable_amount_counted_as_zero_is_said_in_the_answer(home, tmp_path):
@@ -144,9 +146,6 @@ def test_an_unreadable_amount_counted_as_zero_is_said_in_the_answer(home, tmp_pa
     src = _one_file(home, tmp_path, text)
     r = _engine(home).reconcile_metrics("ARR", src, YEAR)
     assert any("counted as 0" in q for q in r.questions)
-
-
-import pytest  # noqa: E402
 
 
 @pytest.mark.parametrize("name", ["ARR total", "Annual Recurring Revenue", "\uff21\uff32\uff32", "\u0410RR"])
@@ -170,3 +169,19 @@ def test_every_standard_answer_says_what_it_is_and_that_businesses_differ(home, 
     wf = e.draft_workflow(WorkflowInput(name="Monthly check", objective="Monthly reconciliation", kind="metric_reconciliation", terms=[term],
                                         sources=[SourceRef(system="file", object="deal", path=str(DATA / "hubspot_deals.csv"))]))
     assert any("Businesses define" in c.title for c in wf.findings)
+
+
+def test_no_period_is_said_and_a_count_gap_is_whole(home, deals):
+    _drop(home, "ARR")
+    e = _engine(home)
+    assert "all close_date values (no period given)" in e.reconcile_metrics("ARR", list(deals)).summary
+    assert "Gap -1 (" in e.reconcile_metrics("Customer", list(deals), YEAR).summary
+
+
+def test_a_non_number_term_with_a_similar_name_is_not_a_lookalike(home, deals):
+    p = home / "business/definitions.yaml"
+    d = yaml.safe_load(p.read_text())
+    d["terms"].append({"term": "Customers list", "definition": "Where we keep customer names"})
+    p.write_text(yaml.safe_dump(d))
+    r = _engine(home).reconcile_metrics("Customer", list(deals), YEAR)
+    assert not any("Your business defines" in q for q in r.questions)

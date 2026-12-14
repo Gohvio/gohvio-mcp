@@ -8,10 +8,11 @@ terms:
     calculation: Sum of Amount on deals whose stage is Closed Won, by close date (booked value; one-time and multi-year amounts count as booked).
     # Emily, 13 Dec 2026: use the Sales (booked) ARR for now and tell the user, every time.
     note: >-
-      This is Gohvio's Sales definition of ARR (booked value), not recognised revenue. Businesses
-      define ARR differently, and there is no single right answer: Finance teams often count only
-      recognised, recurring revenue and leave out one-time fees and churned contracts. To use your
-      own, add ARR with approved_by to definitions.yaml.
+      This is Gohvio's Sales definition of ARR (booked value), not recognised revenue. It adds the
+      full Amount of every Closed Won deal, including one-time fees and multi-year totals, so it can
+      be higher than the recurring revenue your Finance team reports. Businesses define ARR
+      differently, and there is no single right answer. To use your own, add ARR with approved_by
+      to definitions.yaml.
     compute:
       object: deal
       aggregate: sum

@@ -328,10 +328,12 @@ class Knowledge:
             return " ".join(s.split())
         want = fold(name)
         for t in self.definitions.terms:
+            if t.kind != "kpi" and t.compute is None:  # only numbers can stand in for a number
+                continue
             words = fold(t.term).replace("-", " ").split()
             if fold(t.term) == want or want in words or (len(words) > 1 and "".join(w[0] for w in words) == want):
                 return t.term
-        return self.suggest(name)
+        return None
 
     def suggest(self, name: str) -> Optional[str]:
         import difflib

@@ -387,6 +387,8 @@ class LumiEngine:
                 elif calc.records == 0 and any("is blank or unreadable" in x for x in n):
                     # Nothing counted only because dates are missing: missing data, never a 0 total.
                     calc.value = None
+                    n.append(f"{tb.name}: no total is given because {t.compute.date_field} is blank or unreadable "
+                             "on every record the definition counts.")
                 calcs.append(calc); notes += n; subs.append(sub)
             findings: List[Finding] = []
             causes: List[Any] = []
@@ -399,15 +401,20 @@ class LumiEngine:
             summary = "; ".join(f"{c.source}: " + (fmt.format(c.value) if c.value is not None else "no total")
                                 + f" from {c.records} records" for c in calcs)
             if gap is not None:
-                summary += f". Gap {gap:+,.2f} ({calcs[1].source} minus {calcs[0].source})."
-            q = [n for n in notes if "currenc" in n or "no record matches Gohvio" in n or "counted as 0" in n]
+                summary += f". Gap {fmt.format(gap) if gap < 0 else '+' + fmt.format(gap)} ({calcs[1].source} minus {calcs[0].source})."
+            q = [n for n in notes if any(k in n for k in ("currenc", "no record matches Gohvio", "counted as 0",
+                                                          "no total is given because"))]
             if standard and (alike := kn.lookalike(term)) and dict_core.term_key(alike) != dict_core.term_key(term):
                 q.append(f'Your business defines "{alike}". If that is what you mean by "{t.term}", ask for "{alike}" '
                          f"instead; this answer uses Gohvio's standard definition of {t.term}.")
+            desc = metrics.describe(t.compute)
+            if period is None and t.compute.date_field:  # say it: no period means every date counts
+                desc = desc.replace(f", period on {t.compute.date_field}",
+                                    f", all {t.compute.date_field} values (no period given)")
             label = (f"{t.term}, Gohvio's standard definition (your business has not defined {t.term})"
                      if standard else f"{t.term}, approved_by {show(t.approved_by)}")
             return self._base("reconcile_metrics", "needs_clarification" if q else "partial" if notes else "ok",
-                              f'{label} ({metrics.describe(t.compute)}): {summary}'
+                              f'{label} ({desc}): {summary.rstrip(".")}.'
                               + (f" {kn.standard_note(t.term)}" if standard and kn.standard_note(t.term) else ""),
                               questions=q + kn.term_questions(t.term),
                               untrusted_content=[f for x in tables for f in scan_untrusted(x.frame, x.name)],
