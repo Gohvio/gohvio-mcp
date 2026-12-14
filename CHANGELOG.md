@@ -3,7 +3,7 @@
 ## 0.2.0 (not yet tagged)
 
 **Added:**
-- Online mode for one owner: `gohvio-lumi-mcp --http` (or `LUMI_HTTP=1`) serves streamable HTTP at `/mcp` so web apps such as ChatGPT can connect. Apps sign in with OAuth; only someone with the owner key (`LUMI_OWNER_KEY`, at least 20 characters) gets a token. Five wrong keys lock sign-in for 15 minutes. Tokens are stored as hashes in `LUMI_STATE_DIR`; a new owner key signs out every app. Redirects must be HTTPS. A `Dockerfile` and `railway.json` deploy it; README "Run Lumi online".
+- Online mode for one owner: `gohvio-lumi-mcp --http` (or `LUMI_HTTP=1`) serves streamable HTTP at `/mcp` so web apps such as ChatGPT can connect. Apps sign in with OAuth; only someone with the owner key (`LUMI_OWNER_KEY`, at least 32 characters) gets a token. Three wrong keys end that sign-in; nothing locks the owner out. The sign-in page names the site the app returns to. Registration is open, so the oldest apps nobody signed in with make room for new ones. Tokens are stored as hashes in `LUMI_STATE_DIR`; a new owner key signs out every app. Redirects must be HTTPS. A `Dockerfile` and `railway.json` deploy it; README "Run Lumi online".
 
 **Breaking:**
 - A definition is approved only when it is `active` and its `approved_by` is filled in. Before upgrading, add `approved_by` to every definition in `business/definitions.yaml` that you rely on; otherwise Lumi asks instead of calculating it. Lumi does not judge `approved_by`. It is in `definitions_applied` of every result, exactly as written, and in the summary of `get_data_dictionary` and `reconcile_metrics`.

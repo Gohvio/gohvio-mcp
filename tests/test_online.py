@@ -13,9 +13,14 @@ from conftest import DATA
 from gohvio_mcp import online
 from gohvio_mcp.server import build
 
-KEY = "owner-key-for-tests-0123456789"
+KEY = "owner-key-for-tests-0123456789-abcdefghij"
 BASE = "http://localhost:8765"
 REDIRECT = "https://chatgpt.com/connector_platform_oauth_redirect"
+
+
+@pytest.fixture(autouse=True)
+def no_delay(monkeypatch):
+    monkeypatch.setattr(online, "WRONG_KEY_DELAY", 0)
 
 
 @pytest.fixture
@@ -77,16 +82,20 @@ def test_owner_signs_in_and_the_app_can_call_lumi(server):
     assert r.status_code == 200 and "gohvio-lumi" in r.text
 
 
-def test_a_wrong_key_gets_no_code_and_locks_after_five(server):
+def test_wrong_keys_end_that_sign_in_but_never_lock_the_owner_out(server):
+    """Dr Strange, 14 Dec 2026: a global lock let a stranger keep the owner out for good."""
     c, _, _ = server
     reg = _register(c)
-    for _ in range(4):
-        r, _, _ = _sign_in(c, reg, "wrong-key-wrong-key-wrong")
-        assert r.status_code == 200 and "not right" in r.text and "location" not in r.headers
-    r, _, _ = _sign_in(c, reg, "wrong-key-wrong-key-wrong")
-    assert "locked" in r.text
-    r, _, _ = _sign_in(c, reg)  # even the right key waits out the lock
-    assert "locked" in r.text and "location" not in r.headers
+    for _ in range(10):  # a stranger burns through several sign-ins
+        r, _, rid = _sign_in(c, reg, "wrong-key-wrong-key-wrong-wrong-wrong")
+        assert "not right" in r.text and "location" not in r.headers
+        c.post("/login", data={"request": rid, "key": "still-wrong-still-wrong-still-wrong-x"})
+        third = c.post("/login", data={"request": rid, "key": "third-wrong-third-wrong-third-wrong"})
+        assert third.status_code == 400 and "Start again" in third.text
+        last = c.post("/login", data={"request": rid, "key": KEY})  # this link is spent, even for the right key
+        assert last.status_code == 400 and "location" not in last.headers
+    r, _, _ = _sign_in(c, reg)  # the owner, from a fresh sign-in, gets in
+    assert r.status_code == 302 and "code=" in r.headers["location"]
 
 
 def test_codes_and_sign_in_links_are_single_use(server):
@@ -112,11 +121,24 @@ def test_refresh_tokens_rotate(server):
     assert c.post("/token", data=form).status_code == 400  # the old one is spent
 
 
-def test_apps_must_redirect_over_https(server):
+@pytest.mark.parametrize("uri", ["http://evil.example/cb", "https://chatgpt.com@evil.example/cb",
+                                 "javascript:alert(1)", "myapp://cb"])
+def test_apps_must_redirect_over_https(server, uri):
     c, _, _ = server
-    r = c.post("/register", json={"redirect_uris": ["http://evil.example/cb"], "grant_types": ["authorization_code"],
+    r = c.post("/register", json={"redirect_uris": [uri], "grant_types": ["authorization_code"],
                                   "response_types": ["code"]})
     assert r.status_code == 400
+
+
+def test_a_flood_of_sign_ins_never_stops_the_owner(server):
+    """Hulk, 14 Dec 2026: 100 waiting sign-ins used to refuse the 101st for 10 minutes."""
+    c, _, _ = server
+    stranger, owner = _register(c), _register(c)
+    for _ in range(online.MAX_PENDING + 20):
+        c.get("/authorize", params={"response_type": "code", "client_id": stranger["client_id"],
+                                    "redirect_uri": REDIRECT, "code_challenge": "x" * 43,
+                                    "code_challenge_method": "S256"})
+    _token(c, owner)
 
 
 def test_tokens_are_saved_hashed_and_survive_a_restart(server, home):
@@ -142,6 +164,8 @@ def test_the_login_page_escapes_the_app_name(server):
                                         "code_challenge": challenge, "code_challenge_method": "S256"}).headers["location"]
     page = c.get(login.replace(BASE, ""))
     assert "<script>" not in page.text and "&lt;script&gt;" in page.text
+    assert "chatgpt.com" in page.text  # the site sign-in sends the owner back to
+    assert "form-action 'self' https://chatgpt.com;" in page.headers["content-security-policy"]
     assert page.headers["x-frame-options"] == "DENY"
 
 
@@ -156,3 +180,25 @@ def test_a_short_owner_key_or_plain_http_url_is_refused(tmp_path):
 def test_health(server):
     c, _, _ = server
     assert c.get("/health").text == "ok"
+
+
+def test_a_registration_flood_never_shuts_the_owner_out(server):
+    """Dr Strange and Xavier, 14 Dec 2026: 50 anonymous registrations blocked the owner's app."""
+    c, auth, _ = server
+    owner_app = _register(c)
+    _token(c, owner_app)  # signed in: never dropped
+    for _ in range(online.MAX_CLIENTS + 10):
+        _register(c)
+    late = _register(c)  # the owner's next app still registers and signs in
+    _token(c, late)
+    assert anyio.run(auth.get_client, owner_app["client_id"]) is not None
+    assert len(auth._state["clients"]) <= online.MAX_CLIENTS + 2
+
+
+def test_a_new_owner_key_clears_registrations(tmp_path):
+    from mcp.shared.auth import OAuthClientInformationFull
+    auth = online.OwnerAuth(KEY, BASE, tmp_path / "s")
+    anyio.run(auth.register_client, OAuthClientInformationFull(
+        client_id="c1", redirect_uris=[REDIRECT], grant_types=["authorization_code"], response_types=["code"],
+        token_endpoint_auth_method="none"))
+    assert anyio.run(online.OwnerAuth(KEY + "-new", BASE, tmp_path / "s").get_client, "c1") is None

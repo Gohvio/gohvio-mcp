@@ -141,7 +141,7 @@ On the demo, the first answer is 40 matched, 6 only in HubSpot and 4 only in Sal
 
 ## Run Lumi online (for ChatGPT and other web apps)
 
-Web apps such as ChatGPT can only reach an MCP server on the internet. You can run your own Lumi online: it runs on **your** hosting account, reads **your** CRM with **your** read-only token, and only you can connect apps to it. Gohvio runs nothing and receives nothing. What Lumi returns goes to the AI app you connect and its model provider, as it does locally.
+Web apps such as ChatGPT can only reach an MCP server on the internet. You can run your own Lumi online: it runs on **your** hosting account, reads **your** CRM with **your** read-only token, and only someone with your owner key can connect apps to it. Gohvio runs nothing and receives nothing. What Lumi returns goes to the AI app you connect and its model provider, as it does locally.
 
 Online, Lumi reads your CRM directly (HubSpot or Salesforce). It does not see files on your computer.
 
@@ -186,9 +186,11 @@ Your first deploy uses the demo installation (made-up data), so you can test it 
 ### Keep it safe
 
 - Anyone with your owner key can connect an app and read what Lumi reads. Use a long random key, and change it if it leaks: every app is signed out.
-- Five wrong keys in a row lock sign-in for 15 minutes.
+- The sign-in page names the site you go back to after connecting. Only enter your key if you started the connection yourself, from your AI app, and that site is the app's own (chatgpt.com, claude.ai). Never enter it from a link someone sent you.
+- Your owner key must be at least 32 characters. Three wrong keys end that sign-in; start again from your AI app.
 - Use a read-only CRM token. Lumi never writes, but a read-only token makes sure of it.
 - Sign-ins are stored on your server only as hashes.
+- Lumi's audit log (`audit/` in your installation) lives on the server's disk. Railway resets it on each deploy unless the installation folder is on the volume.
 
 ### Connect HubSpot or Salesforce directly (optional)
 

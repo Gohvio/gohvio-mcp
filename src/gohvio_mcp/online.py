@@ -17,6 +17,8 @@ import os
 import secrets
 import threading
 import time
+
+import anyio
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
@@ -29,15 +31,16 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 
 SCOPE = "lumi"
-MIN_KEY_LENGTH = 20
+MIN_KEY_LENGTH = 32
 ACCESS_TTL = 3600                 # 1 hour
 REFRESH_TTL = 30 * 24 * 3600      # 30 days
 CODE_TTL = 300                    # 5 minutes
 PENDING_TTL = 600                 # the owner has 10 minutes to sign in
-MAX_CLIENTS = 50                  # registration is open by design (apps register themselves): cap it
-MAX_PENDING = 100
-LOCK_AFTER = 5                    # wrong owner keys in a row before sign-in is locked
-LOCK_SECONDS = 900
+MAX_CLIENTS = 50                  # apps no one has signed in with yet (registration is open by design)
+MAX_PENDING = 100                 # sign-ins waiting for the owner; the oldest make room
+MAX_PENDING_PER_APP = 5
+TRIES_PER_SIGN_IN = 3             # wrong owner keys before that sign-in link stops working
+WRONG_KEY_DELAY = 1.0             # seconds; with a 32+ character key, guessing is hopeless
 
 
 class OnlineConfigError(Exception):
@@ -51,6 +54,8 @@ def _hash(token: str) -> str:
 def _safe_redirect(uri: str) -> bool:
     """Apps must send the owner back over HTTPS, or to this computer (local apps)."""
     p = urlparse(uri)
+    if p.username is not None or p.password is not None or not p.hostname:  # https://chatgpt.com@evil.example
+        return False
     return p.scheme == "https" or (p.scheme == "http" and p.hostname in ("localhost", "127.0.0.1", "::1"))
 
 
@@ -73,8 +78,6 @@ class OwnerAuth:
         os.chmod(state_dir, 0o700)
         self._pending: Dict[str, Dict[str, Any]] = {}
         self._codes: Dict[str, AuthorizationCode] = {}
-        self._failures = 0
-        self._locked_until = 0.0
         self._state = self._load()
 
     # --- saved state -------------------------------------------------------------------------
@@ -89,7 +92,7 @@ class OwnerAuth:
         # A new owner key ends every earlier sign-in: tokens are bound to a fingerprint of the key.
         fingerprint = hmac.new(self._key, b"lumi-online-owner", "sha256").hexdigest()
         if data.get("owner") != fingerprint:
-            data.update(owner=fingerprint, access={}, refresh={})
+            data.update(owner=fingerprint, clients={}, access={}, refresh={})
         return data
 
     def _save(self) -> None:
@@ -106,7 +109,9 @@ class OwnerAuth:
     # --- MCP SDK provider interface ----------------------------------------------------------
     async def get_client(self, client_id: str) -> Optional[OAuthClientInformationFull]:
         raw = self._state["clients"].get(client_id)
-        return OAuthClientInformationFull.model_validate(raw) if raw else None
+        if not raw:
+            return None
+        return OAuthClientInformationFull.model_validate({k: v for k, v in raw.items() if not k.startswith("_")})
 
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
         uris = [str(u) for u in client_info.redirect_uris or []]
@@ -114,10 +119,15 @@ class OwnerAuth:
             raise RegistrationError(error="invalid_redirect_uri",
                                     error_description="redirect_uris must be https (or localhost)")
         with self._lock:
-            if len(self._state["clients"]) >= MAX_CLIENTS:
-                raise RegistrationError(error="invalid_client_metadata",
-                                        error_description="too many registered apps; restart with a new owner key")
-            self._state["clients"][client_info.client_id] = client_info.model_dump(mode="json", exclude_none=True)
+            clients = self._state["clients"]
+            # Anyone can register, so a flood must never shut the owner out: when the list of apps
+            # nobody has signed in with is full, the oldest of them is dropped. Signed-in apps stay.
+            unused = sorted((raw.get("_registered", 0), cid) for cid, raw in clients.items()
+                            if not raw.get("_signed_in"))
+            for _, cid in unused[:max(0, len(unused) - MAX_CLIENTS + 1)]:
+                del clients[cid]
+            clients[client_info.client_id] = {**client_info.model_dump(mode="json", exclude_none=True),
+                                              "_registered": self._now()}
             self._save()
 
     async def authorize(self, client: OAuthClientInformationFull, params: AuthorizationParams) -> str:
@@ -126,11 +136,13 @@ class OwnerAuth:
         now = self._now()
         with self._lock:
             self._pending = {k: v for k, v in self._pending.items() if v["expires_at"] > now}
-            if len(self._pending) >= MAX_PENDING:
-                raise AuthorizeError(error="temporarily_unavailable", error_description="too many sign-ins waiting")
+            mine = sorted((v["expires_at"], k) for k, v in self._pending.items() if v["client_id"] == client.client_id)
+            oldest = sorted((v["expires_at"], k) for k, v in self._pending.items())
+            for _, k in mine[:max(0, len(mine) - MAX_PENDING_PER_APP + 1)] + oldest[:max(0, len(oldest) - MAX_PENDING + 1)]:
+                self._pending.pop(k, None)  # never refuse: a flood must not stop the owner signing in
             request_id = secrets.token_urlsafe(32)
             self._pending[request_id] = {"client_id": client.client_id, "params": params,
-                                         "expires_at": now + PENDING_TTL}
+                                         "expires_at": now + PENDING_TTL, "tries": 0}
         return f"{self.public_url}/login?request={request_id}"
 
     async def load_authorization_code(self, client: OAuthClientInformationFull,
@@ -188,20 +200,20 @@ class OwnerAuth:
                           refresh_token=refresh, scope=" ".join(scopes))
 
     # --- owner sign-in page ------------------------------------------------------------------
-    def check_owner_key(self, key: str) -> Optional[str]:
-        """None if the key is right; otherwise why sign-in failed. Locks after LOCK_AFTER wrong keys."""
-        now = self._now()
+    def check_owner_key(self, request_id: str, key: str) -> Optional[str]:
+        """None if the key is right; otherwise why sign-in failed. After TRIES_PER_SIGN_IN wrong keys
+        that sign-in link stops working. Nothing is locked for everyone, so a stranger cannot keep
+        the owner out; the 32+ character key and a delay per wrong key make guessing hopeless."""
+        if hmac.compare_digest(key.encode(), self._key):
+            return None
         with self._lock:
-            if now < self._locked_until:
-                return "Too many wrong keys. Sign-in is locked for 15 minutes."
-            if hmac.compare_digest(key.encode(), self._key):
-                self._failures = 0
-                return None
-            self._failures += 1
-            if self._failures >= LOCK_AFTER:
-                self._failures, self._locked_until = 0, now + LOCK_SECONDS
-                return "Too many wrong keys. Sign-in is locked for 15 minutes."
-            return "That owner key is not right."
+            pending = self._pending.get(request_id)
+            if pending is not None:
+                pending["tries"] += 1
+                if pending["tries"] >= TRIES_PER_SIGN_IN:
+                    self._pending.pop(request_id, None)
+                    return "Too many wrong keys for this sign-in. Start again from your AI app."
+        return "That owner key is not right."
 
     def complete(self, request_id: str) -> Optional[str]:
         """After a right owner key: the URL that sends the app its authorization code."""
@@ -211,6 +223,9 @@ class OwnerAuth:
             if not pending or pending["expires_at"] <= now:
                 return None
             params: AuthorizationParams = pending["params"]
+            if pending["client_id"] in self._state["clients"]:
+                self._state["clients"][pending["client_id"]]["_signed_in"] = True
+                self._save()
             code = secrets.token_urlsafe(32)
             self._codes = {k: c for k, c in self._codes.items() if c.expires_at > now}
             self._codes[code] = AuthorizationCode(
@@ -221,12 +236,14 @@ class OwnerAuth:
                 resource=self.resource, subject="owner")
         return construct_redirect_uri(str(params.redirect_uri), code=code, state=params.state)
 
-    def pending_app(self, request_id: str) -> Optional[str]:
+    def pending_app(self, request_id: str) -> Optional[tuple]:
+        """(name the app gave itself, the site sign-in sends the owner back to)."""
         p = self._pending.get(request_id)
         if not p or p["expires_at"] <= self._now():
             return None
         raw = self._state["clients"].get(p["client_id"], {})
-        return raw.get("client_name") or "An app"
+        u = urlparse(str(p["params"].redirect_uri))
+        return raw.get("client_name") or "An app", u.hostname or "?", f"{u.scheme}://{u.netloc}"
 
 
 HEADERS = {"Cache-Control": "no-store", "X-Frame-Options": "DENY",
@@ -234,21 +251,32 @@ HEADERS = {"Cache-Control": "no-store", "X-Frame-Options": "DENY",
            "Referrer-Policy": "no-referrer"}
 
 
-def _page(app: str, request_id: str, message: str = "") -> HTMLResponse:
+def _headers(redirect_origin: str) -> Dict[str, str]:
+    """Browsers apply form-action to the redirect after the form, so the app's own origin is allowed too."""
+    return {**HEADERS, "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; "
+            f"form-action 'self' {redirect_origin}; frame-ancestors 'none'"}
+
+
+def _page(app: tuple, request_id: str, message: str = "") -> HTMLResponse:
     e = html.escape
+    name, site, origin = app
     note = f'<p style="color:#b00020">{e(message)}</p>' if message else ""
     body = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>Sign in to Lumi</title>
 <meta name="viewport" content="width=device-width,initial-scale=1"></head>
 <body style="font-family:system-ui,sans-serif;max-width:28rem;margin:4rem auto;padding:0 1rem">
-<h1 style="font-size:1.4rem">Connect {e(app)} to your Lumi</h1>
-<p>Only the owner of this Lumi server can connect an app. Enter the owner key you set as
-<code>LUMI_OWNER_KEY</code>. Lumi stays read-only: it never writes to your CRM or files.</p>
+<h1 style="font-size:1.4rem">Connect an app to your Lumi</h1>
+<p>The app calls itself <b>{e(name)}</b>, a name it chose. After you connect, you go back to
+<b>{e(site)}</b>, and that site gets read access to everything your Lumi reads.</p>
+<p><b>Only continue if you started this yourself, from your AI app just now, and {e(site)} is that app's
+site</b> (for example chatgpt.com or claude.ai). If someone sent you this link, close this page.</p>
+<p>Enter the owner key you set as <code>LUMI_OWNER_KEY</code>. Lumi stays read-only: it never writes to
+your CRM or files.</p>
 {note}<form method="post" action="/login">
 <input type="hidden" name="request" value="{e(request_id)}">
 <label>Owner key<br><input type="password" name="key" autocomplete="current-password" required
  style="width:100%;padding:.5rem;margin:.5rem 0"></label>
 <button type="submit" style="padding:.5rem 1rem">Connect</button></form></body></html>"""
-    return HTMLResponse(body, headers=HEADERS)
+    return HTMLResponse(body, headers=_headers(origin))
 
 
 def add_routes(mcp: Any, auth: OwnerAuth) -> None:
@@ -267,14 +295,17 @@ def add_routes(mcp: Any, auth: OwnerAuth) -> None:
         if app is None:
             return PlainTextResponse("This sign-in link has expired. Start again from your AI app.",
                                      status_code=400, headers=HEADERS)
-        problem = auth.check_owner_key(key)
+        problem = auth.check_owner_key(request_id, key)
         if problem:
+            await anyio.sleep(WRONG_KEY_DELAY)
+            if auth.pending_app(request_id) is None:
+                return PlainTextResponse(problem, status_code=400, headers=HEADERS)
             return _page(app, request_id, problem)
         target = auth.complete(request_id)
         if target is None:
             return PlainTextResponse("This sign-in link has expired. Start again from your AI app.",
                                      status_code=400, headers=HEADERS)
-        return RedirectResponse(target, status_code=302, headers=HEADERS)
+        return RedirectResponse(target, status_code=302, headers=_headers(app[2]))
 
     @mcp.custom_route("/health", methods=["GET"])
     async def health(request: Request) -> Response:
