@@ -181,7 +181,7 @@ def test_no_period_is_said_and_a_count_gap_is_whole(home, deals):
 def test_a_non_number_term_with_a_similar_name_is_not_a_lookalike(home, deals):
     p = home / "business/definitions.yaml"
     d = yaml.safe_load(p.read_text())
-    d["terms"].append({"term": "Customers list", "definition": "Where we keep customer names"})
+    d["terms"].append({"term": "Customer count", "definition": "A note about how we count customers"})
     p.write_text(yaml.safe_dump(d))
     r = _engine(home).reconcile_metrics("Customer", list(deals), YEAR)
     assert not any("Your business defines" in q for q in r.questions)
