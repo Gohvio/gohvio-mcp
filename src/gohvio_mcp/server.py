@@ -57,10 +57,17 @@ READ_ONLY_EXTERNAL = ToolAnnotations(read_only_hint=True, destructive_hint=False
                                      open_world_hint=True)
 
 
-def build(home: Path, connector_factory: Optional[Callable[[str], Any]] = None) -> MCPServer:
+def build(home: Path, connector_factory: Optional[Callable[[str], Any]] = None, owner_auth: Any = None) -> MCPServer:
+    """`owner_auth` (online mode only): an online.OwnerAuth, so only the owner's apps can call tools."""
     engine = LumiEngine(home, connector_factory)
+    extra: dict[str, Any] = {}
+    if owner_auth is not None:
+        from gohvio_mcp import online
+        extra = {"auth_server_provider": owner_auth, "auth": online.settings(owner_auth.public_url)}
     mcp = MCPServer(name="gohvio-lumi", title="Gohvio Lumi", version=VERSION, instructions=INSTRUCTIONS,
-                    website_url="https://gohvio.io")
+                    website_url="https://gohvio.io", **extra)
+    if owner_auth is not None:
+        online.add_routes(mcp, owner_auth)
 
     def publish(result: Result) -> CallToolResult:
         # Text is the summary. The same payload is not copied into the text block:

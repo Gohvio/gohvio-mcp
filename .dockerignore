@@ -1,0 +1,11 @@
+.git
+.venv
+.pytest_cache
+.claude
+evidence
+**/__pycache__
+demo/home/audit
+**/.online
+*.env
+.env*
+build

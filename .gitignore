@@ -7,3 +7,10 @@ demo/home/audit/
 # Never commit an installation's own files or credentials
 *.env
 .env*
+
+# Online mode sign-in state (hashed tokens)
+**/.online/
+# An online installation kept in your private copy: never its data or audit log
+lumi-home/data/
+lumi-home/audit/
+build/
