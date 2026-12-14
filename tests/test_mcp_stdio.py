@@ -21,7 +21,8 @@ def test_discovery_and_a_full_investigation_over_stdio(home):
             tools = {t.name for t in (await c.list_tools()).tools}
             assert tools == {"get_business_context", "get_data_dictionary", "get_connected_sources",
                              "identify_discrepancies", "reconcile_metrics", "investigate_discrepancy",
-                             "propose_resolution", "draft_workflow"}
+                             "propose_resolution", "draft_workflow",
+                             "add_guardrails", "approve_guardrails", "remove_guardrails"}
             assert len((await c.list_prompts()).prompts) == 8
             uris = {str(r.uri) for r in (await c.list_resources()).resources}
             assert {"gohvio://safety", "gohvio://definitions", "gohvio://guardrails"} <= uris

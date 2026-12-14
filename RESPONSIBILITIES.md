@@ -6,7 +6,7 @@ Each business runs its own installation, on its own machine or in an environment
 |---|---|---|
 | Authentication mechanisms | Supports env variables and the OS keychain; refuses credential values in config | Configures access |
 | CRM credentials | Reads them at the point of use; never logs, stores or returns them | Supplies, rotates and revokes them |
-| CRM permissions | Sends read requests only; ships no write tools | Grants the minimum: read-only scopes (HubSpot), a read-only integration user (Salesforce) |
+| CRM permissions | Sends read requests only; ships no tool that writes to a CRM | Grants the minimum: read-only scopes (HubSpot), a read-only integration user (Salesforce) |
 | Business rules | Provides the structure, validation and retrieval for definitions, guardrails and playbooks | Defines, approves and maintains them |
 | Data isolation | Keeps each installation's files in its own owner-only home folder | Secures the machine, the OS accounts and anything with access to them |
 | Updates | Publishes versioned releases and security fixes | Chooses when to update, after reading release notes |

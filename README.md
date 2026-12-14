@@ -31,6 +31,28 @@ Claude · Cursor · Gemini · VS Code · any local MCP client
 | `investigate_discrepancy` | For one discrepancy: both records, the likely cause, your system of record, related guardrail failures. |
 | `propose_resolution` | Proposes a fix and names who must approve it. It is never executed. |
 | `draft_workflow` | Turns a recurring check into a structured, validated draft. It is never activated. |
+| `add_guardrails` | Reads guardrails you paste or upload in the chat, in code, into Gohvio's guardrail format, and shows them back as drafts. Drafts are not applied. |
+| `approve_guardrails` | Approves drafts you have read, with your name in `approved_by`. From then on Lumi checks them in `identify_discrepancies`, `reconcile_metrics` and `investigate_discrepancy`. |
+| `remove_guardrails` | Removes guardrails added in the chat. It never changes `business/guardrails.yaml`. |
+
+The first eight only read. The three guardrail tools change only Lumi's own saved guardrails, never your CRM or files. Most AI apps ask you before they run them, depending on your settings.
+
+### Upload your guardrails in the chat
+
+Paste your rules, or the text of your guardrail document, and ask Lumi to add them. Write one rule per line, for example:
+
+```text
+Closed Won deals must have an amount of at least 1,000
+Every account must have an industry
+Deal stage must be one of Prospecting, Negotiation, Closed Won, Closed Lost
+Contacts should have an email
+```
+
+Lumi reads these in code with a fixed set of patterns: a field that must be filled in, a number limit, one of a list, equals, or contains, for deals, accounts or contacts. "Closed Won deals" or "..., where stage is Closed Won" limits a rule to those records. Gohvio's guardrail YAML is read as is. Lumi shows each rule back with what it understood, lists the lines it could not read, and flags any line that reads like an instruction, which is kept as data and never becomes a rule. No AI model reads your rules.
+
+A rule from the chat is a draft until you approve it. Tell your AI app you approve them and give your name (not the app's); it calls `approve_guardrails`. An approval is never overwritten. Lumi never applies a draft, and never takes `approved_by` from the uploaded text. Once approved, every result lists each guardrail it checked, how many records fail it, who approved it, and a rules fingerprint that changes when your guardrails change.
+
+Lumi saves chat guardrails in its state folder (`LUMI_STATE_DIR`, or `.lumi` in your installation). Online, they survive a redeploy only on a volume: see step 4 of "Deploy it on Railway". Every answer says where they are kept, and warns you when no volume is set.
 
 There are also resources (your definitions, guardrails and playbooks, plus Gohvio's methods and knowledge) and 8 prompts:
 - ARR reconciliation
@@ -162,7 +184,7 @@ On this page click **Use this template → Create a new repository**, and make i
    ```
 
    Keep it in your password manager. Changing it later signs out every connected app.
-4. **Add a volume** mounted at `/data`, and add the variable `LUMI_STATE_DIR=/data`. Then connected apps stay signed in when Railway redeploys. Without it, you reconnect each app after every deploy.
+4. **Add a volume** mounted at `/data`, and add the variable `LUMI_STATE_DIR=/data`. Then connected apps stay signed in, and the guardrails you add in the chat are kept, when Railway redeploys. Without it, you reconnect each app and add your guardrails again after every deploy.
 5. Redeploy. Opening `https://your-lumi.up.railway.app/health` shows `ok`.
 
 Your first deploy uses the demo installation (made-up data), so you can test it before adding your own rules.

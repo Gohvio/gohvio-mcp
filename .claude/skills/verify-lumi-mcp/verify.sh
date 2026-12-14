@@ -30,8 +30,11 @@ from gohvio_mcp.server import build
 srv = build(root / "demo" / "home")
 tools = anyio.run(srv.list_tools)
 core = (root / "src/gohvio_core/SOURCE_COMMIT").read_text().strip()[:12]
-ok = len(tools) == 8 and all(t.annotations.read_only_hint for t in tools)
-print(f"{'OK' if ok else 'NOT OK'} lumi-mcp {VERSION}, core {core}, {len(tools)} tools, all read-only: {ok}")
+RULES = {"add_guardrails", "approve_guardrails", "remove_guardrails"}  # change only Lumi's own chat guardrails
+ok = len(tools) == 11 and all(t.annotations.read_only_hint for t in tools if t.name not in RULES) \
+    and {t.name for t in tools if not t.annotations.read_only_hint} == RULES
+print(f"{'OK' if ok else 'NOT OK'} lumi-mcp {VERSION}, core {core}, {len(tools)} tools, "
+      f"read-only except the 3 chat-guardrail tools: {ok}")
 sys.exit(0 if ok else 1)
 EOF
     ;;
@@ -49,5 +52,5 @@ EOF
     [ -n "$pids" ] && kill $pids && echo "stopped: $pids" || echo "nothing running"
     echo "evidence kept in $EVID"
     ;;
-  *) echo "usage: verify.sh launch | doctor | drive <discrepancies|reconcile|propose|workflow|safety|all> | inspector | cleanup"; exit 2;;
+  *) echo "usage: verify.sh launch | doctor | drive <discrepancies|reconcile|propose|workflow|safety|guardrails|all> | inspector | cleanup"; exit 2;;
 esac

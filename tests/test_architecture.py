@@ -48,14 +48,22 @@ def test_no_client_specific_sdk_in_the_core():
             assert not bad, f"{p} imports {bad}"
 
 
-def test_every_tool_is_read_only_and_none_writes():
+# The only tools that change anything: Lumi's own chat guardrails, saved in its state folder.
+# They never reach a source system (no connector is imported by chat_guardrails).
+LUMI_RULE_TOOLS = {"add_guardrails", "approve_guardrails", "remove_guardrails"}
+
+
+def test_only_the_chat_guardrail_tools_change_anything_and_none_names_a_write():
     import anyio
     from gohvio_mcp.server import build
     server = build(ROOT / "demo" / "home")
     tools = anyio.run(server.list_tools)
-    assert len(tools) == 8
+    assert len(tools) == 11
     for t in tools:
-        assert t.annotations.read_only_hint is True and t.annotations.destructive_hint is False, t.name
+        if t.name in LUMI_RULE_TOOLS:  # honest annotations: AI apps ask the user before these run
+            assert t.annotations.read_only_hint is False and t.annotations.open_world_hint is False, t.name
+        else:
+            assert t.annotations.read_only_hint is True and t.annotations.destructive_hint is False, t.name
         assert not re.search(r"(update|delete|send|execute|write|create|activate|apply)", t.name), t.name
         assert t.output_schema, f"{t.name} has no structured output schema"
 
@@ -129,3 +137,10 @@ def test_no_real_email_or_uuid_in_mirrored_or_demo_files():
     assert any("gohvio_core" in str(p) for p in files), "found no mirrored files to check"
     problems = _personal_data_problems(files)
     assert not problems, "; ".join(problems)
+
+
+def test_chat_guardrails_never_reach_a_source_system():
+    p = SRC / "lumi" / "chat_guardrails.py"
+    mods = _imports(p)
+    assert not [m for m in mods if m.startswith("gohvio_connectors") and m != "gohvio_connectors.files"], mods
+    assert not [m for m in mods if m.split(".")[0] in ("requests", "httpx", "urllib", "socket")], mods

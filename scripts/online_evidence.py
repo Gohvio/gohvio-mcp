@@ -51,7 +51,9 @@ async def ask():
             async with ClientSession(rd, wr) as s:
                 await s.initialize()
                 tools = (await s.list_tools()).tools
-                check("8 tools, all read-only", len(tools) == 8 and all(t.annotations.read_only_hint for t in tools))
+                rules = {"add_guardrails", "approve_guardrails", "remove_guardrails"}
+                check("11 tools, read-only except the 3 chat-guardrail tools", len(tools) == 11 and
+                      {t.name for t in tools if not t.annotations.read_only_hint} == rules)
                 f = lambda o, p: {"system": "file", "object": o, "path": p}
                 r = await s.call_tool("identify_discrepancies", {"source_a": f("account", "hubspot_companies.csv"), "source_b": f("account", "salesforce_accounts.csv")})
                 t = r.content[0].text; print("   Lumi:", t[:230])

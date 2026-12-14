@@ -12,7 +12,7 @@ from gohvio_core.dictionary import core as dict_core
 from gohvio_core.guardrails.rules_engine import RulesEngine
 from gohvio_connectors.base import ConnectorError
 
-from . import audit, discrepancies as disc, metrics, workflows
+from . import audit, chat_guardrails as chat_gr, discrepancies as disc, metrics, workflows
 from .contracts import (Action, Approval, Certainty, DefinitionApplied, ErrorInfo, Finding, Period, Result,
                         RootCause, SourceRef, SourceUsed, Versions, WorkflowInput)
 from .instance import Instance, InstanceError
@@ -44,8 +44,11 @@ READ_ONLY = Approval(required=False, note=NOTHING_CHANGED)
 
 
 class LumiEngine:
-    def __init__(self, home: Path, connector_factory: Optional[Callable[[str], Any]] = None):
+    def __init__(self, home: Path, connector_factory: Optional[Callable[[str], Any]] = None,
+                 chat: Optional[chat_gr.ChatGuardrails] = None):
         self.inst = Instance(home, connector_factory)
+        # Guardrails added in the chat (drafts until approved). Default: the installation's .lumi folder.
+        self.chat = chat or chat_gr.ChatGuardrails(self.inst.home / ".lumi", volume=False, online=False)
         self._kn: Optional[Knowledge] = None
         self.config_error: Optional[KnowledgeError] = None
         self._stamp: Tuple = ()
@@ -54,8 +57,9 @@ class LumiEngine:
     # ---------- business rules: reloaded when the files change ----------
     def _business_stamp(self) -> Tuple:
         biz = self.inst.home / "business"
-        return tuple(sorted((str(p), p.stat().st_mtime_ns) for p in biz.rglob("*") if p.is_file())) \
+        files = tuple(sorted((str(p), p.stat().st_mtime_ns) for p in biz.rglob("*") if p.is_file())) \
             if biz.is_dir() else ()
+        return files + (self.chat.stamp(),)
 
     def _refresh(self) -> None:
         stamp = self._business_stamp()
@@ -63,7 +67,9 @@ class LumiEngine:
             return
         self._stamp = stamp
         try:
-            self._kn, self.config_error = load_knowledge(self.inst.home), None
+            self._kn, self.config_error = load_knowledge(self.inst.home, self.chat.approved_rules()), None
+        except chat_gr.ChatGuardrailError as e:
+            self._kn, self.config_error = None, KnowledgeError(e.message, e.next_step)
         except KnowledgeError as e:
             self._kn, self.config_error = None, e
 
@@ -93,6 +99,8 @@ class LumiEngine:
             res = self._error(tool, e.code, e.message, e.next_step)
         except KnowledgeError as e:
             res = self._error(tool, "CONFIG_INVALID", e.message, e.next_step)
+        except chat_gr.ChatGuardrailError as e:
+            res = self._error(tool, "INVALID_INPUT", e.message, e.next_step)
         except InstanceError as e:
             res = self._error(tool, "CONFIG_INVALID", e.message, e.next_step)
         except Exception as e:  # never crash the client or skip the audit line
@@ -140,6 +148,36 @@ class LumiEngine:
                                  "Pass two sources of the same object, for example account and account.")
         return self.inst.load(a), self.inst.load(b)
 
+    # ---------- guardrails over the records a tool read ----------
+    def _guardrail_check(self, tables: List[Any]) -> Dict[str, Any]:
+        """Every guardrail that applies (guardrails.yaml, and chat guardrails the user approved) run
+        on every record of each source, in code. A draft is never run."""
+        out: List[Dict[str, Any]] = []
+        for t in tables:
+            for rule in self.kn.rules_for(t.object):
+                eng = RulesEngine()
+                dq = eng.add_rule_from_dict(rule.model_dump(exclude_none=True, exclude={"object", "term"}))
+                res = eng.execute_rule(t.frame, dq)
+                row = {"rule_id": rule.rule_id, "name": clip(rule.name, 120), "source": t.name,
+                       **self.kn.rule_origin(rule.rule_id)}
+                if not res.get("evaluated", True):
+                    row["not_checked"] = clip(str(res.get("message", "")), 160)
+                else:
+                    idx = res.get("violation_indices", [])
+                    row.update(failing_records=int(res.get("violations", len(idx))), checked_records=int(len(t.frame)),
+                               # the record's own ID in its system, so the user can find it there
+                               examples=[disc._meta(t, i, "source_id") or f"row {i + 1}" for i in idx[:3]])
+                out.append(row)
+        failures = sum(r.get("failing_records", 0) for r in out)
+        ran = [r for r in out if "not_checked" not in r]
+        unchecked = len(out) - len(ran)
+        if not out:
+            note = "No guardrails apply to these records."
+        else:  # per rule and source: one record failing two rules is two failures
+            note = (f"Guardrails, on every record read: {failures} failure(s) across {len(ran)} rule check(s)"
+                    + (f"; {unchecked} not checked (missing columns)" if unchecked else "") + ".")
+        return {"results": out, "summary": note}
+
     # ---------- 1. business context ----------
     def get_business_context(self, topic: Optional[str] = None) -> Result:
         def go() -> Result:
@@ -155,6 +193,10 @@ class LumiEngine:
                 q = list(dict.fromkeys(x for t in terms for x in kn.term_questions(t.term)))
             else:
                 q = kn.conflicts()
+            drafts = self.chat.drafts()
+            if drafts:
+                q.append(f"{len(drafts)} guardrail(s) added in the chat are drafts and are not applied. "
+                         "To apply them, approve them with approve_guardrails and your name.")
             if not kn.definitions.terms:
                 q.append("This business has no definitions yet. Add its terms (ARR, Customer, ...) to "
                          "business/definitions.yaml; the demo installation shows the format.")
@@ -173,7 +215,10 @@ class LumiEngine:
                 "safety_rules": SAFETY_RULES,
                 "definitions": [self._dictionary_row(t, "business") for t in terms if t.approved],
                 "not_applied": [self._dictionary_row(t, "business") for t in terms if not t.approved],
-                "guardrails": [r.model_dump(exclude_none=True) for r in rules],
+                "guardrails": [{**r.model_dump(exclude_none=True), **kn.rule_origin(r.rule_id)} for r in rules],
+                "guardrail_drafts": [{"rule_id": e.get("rule_id"), "rule": chat_gr.describe(e.get("rule") or {}),
+                                      "from_text": e.get("from_text", "")} for e in drafts],
+                "chat_guardrails_saved": self.chat.persistence(),
                 "business_playbooks": sorted(kn.playbooks),
                 "community_methods": methods,
                 "starter_playbooks": sorted(kn.community["playbooks"]),
@@ -329,10 +374,11 @@ class LumiEngine:
             if only_b:
                 not_covered.append(f"Not compared, only in {c.name_b}: {', '.join(only_b)}.")
             status = "ok" if key else "no_data"
+            gr = self._guardrail_check([ta, tb])
             if c.pair.get("too_large"):
                 status, not_covered = "partial", not_covered + [c.pair["too_large_reason"]]
             return self._base(
-                "identify_discrepancies", status, disc.summary(c), sources=[self._used(ta), self._used(tb)],
+                "identify_discrepancies", status, f"{disc.summary(c)} {gr['summary']}", sources=[self._used(ta), self._used(tb)],
                 findings=[disc.to_finding(c, d) for d in page], root_causes=disc.root_causes(c.items),
                 certainty=Certainty(key=key, matched_records=c.pair.get("matched"), not_covered=not_covered),
                 truncated=len(c.items) > offset + len(page), untrusted_content=flags,
@@ -341,7 +387,8 @@ class LumiEngine:
                       "repeated_keys": {c.name_a: c.pair.get("repeats_a"), c.name_b: c.pair.get("repeats_b")},
                       "fields_compared": c.pair.get("fields_compared"),
                       "money_gaps": [{"field": m["field"], "gap": m["dollar_gap"]}
-                                     for m in c.pair.get("field_mismatches", []) if m.get("is_money")]},
+                                     for m in c.pair.get("field_mismatches", []) if m.get("is_money")],
+                      "guardrails": gr["results"]},
                 recommended_actions=[Action(action="Investigate the largest group first with investigate_discrepancy.",
                                             requires_approval=False)] if c.items else [])
         return self._run("identify_discrepancies", {"source_a": source_a.model_dump(), "source_b": source_b.model_dump(),
@@ -425,15 +472,17 @@ class LumiEngine:
                                     f", all {t.compute.date_field} values (no period given)")
             label = (f"{t.term}, Gohvio's standard definition (your definitions have no entry named {t.term})"
                      if standard else f"{t.term}, approved_by {show(t.approved_by)}")
+            gr = self._guardrail_check(tables)
             return self._base("reconcile_metrics", "needs_clarification" if q else "partial" if notes else "ok",
                               f'{label} ({desc}): {summary.rstrip(".")}.'
-                              + (f" {kn.standard_note(t.term)}" if standard and kn.standard_note(t.term) else ""),
+                              + (f" {kn.standard_note(t.term)}" if standard and kn.standard_note(t.term) else "")
+                              + f" {gr['summary']}",
                               questions=q + kn.term_questions(t.term),
                               untrusted_content=[f for x in tables for f in scan_untrusted(x.frame, x.name)],
                               sources=[self._used(x) for x in tables], period=period,
                               definitions_applied=self._applied([term], business_only=not standard), calculations=calcs,
                               findings=findings, root_causes=causes, certainty=Certainty(not_covered=notes),
-                              data={"gap": gap}, versions=self.versions({t.term: t.version}))
+                              data={"gap": gap, "guardrails": gr["results"]}, versions=self.versions({t.term: t.version}))
         return self._run("reconcile_metrics", {"term": term, "sources": [s.model_dump() for s in sources],
                                                "period": period.model_dump() if period else None}, go)
 
@@ -508,7 +557,8 @@ class LumiEngine:
             dq = eng.add_rule_from_dict(rule.model_dump(exclude_none=True, exclude={"object", "term"}))
             res = eng.execute_rule(t.frame.loc[[idx]], dq)
             if res.get("evaluated", True) and not res.get("passed", True):
-                out.append({"rule_id": rule.rule_id, "name": rule.name, "source": name})
+                out.append({"rule_id": rule.rule_id, "name": rule.name, "source": name,
+                            **self.kn.rule_origin(rule.rule_id)})
         return out
 
     def _owner_of(self, c: Any, field: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
@@ -609,3 +659,77 @@ class LumiEngine:
                               approval=Approval(required=True, note="Draft only; activation needs human approval and "
                                                                     "is not possible in this server. " + NOTHING_CHANGED))
         return self._run("draft_workflow", {"workflow": wf.model_dump()}, go)
+
+    # ---------- 9. guardrails added in the chat ----------
+    def _chat_rows(self, entries: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        return [{"rule_id": e.get("rule_id"), "status": e.get("status"), "approved_by": e.get("approved_by", ""),
+                 "rule": chat_gr.describe(e.get("rule") or {}), "from_text": e.get("from_text", ""),
+                 "gohvio_format": e.get("rule")} for e in entries]
+
+    def add_guardrails(self, text: str) -> Result:
+        """Parse pasted guardrails in code, save them as drafts and show them back. Nothing is applied yet."""
+        def go() -> Result:
+            parsed = chat_gr.parse(text)
+            file_ids = {r.rule_id for r in self.kn.guardrails.rules if r.rule_id not in self.kn.chat_approved_by}
+            clash = [r.rule_id for r in parsed["rules"] if r.rule_id in file_ids]
+            if clash:
+                keep = [(r, l) for r, l in zip(parsed["rules"], parsed["lines"]) if r.rule_id not in file_ids]
+                parsed["rules"], parsed["lines"] = [r for r, _ in keep], [l for _, l in keep]
+                parsed["not_read"] += [{"line": rid, "why": "a rule with this rule_id is already in business/guardrails.yaml"}
+                                       for rid in clash]
+            entries, already = self.chat.add(parsed)
+            new = [e for e in entries if e.get("status") != "approved"]
+            n_read = len(entries)
+            n_missed = parsed.get("not_read_count", len(parsed["not_read"]))
+            summary = (f"Read {n_read} guardrail(s) from your text"
+                       + (f"; {n_missed} line(s) not read as a rule" if n_missed else "")
+                       + (f"; {len(parsed['flagged'])} line(s) read like an instruction and were not added"
+                          if parsed["flagged"] else "")
+                       + ". " + (f"{len(new)} are drafts and are not applied until you approve them. " if new else "")
+                       + (f"{len(already)} were already approved. " if already else "")
+                       + ("Show each rule to the user as written in `guardrails` before asking for approval. "
+                          if new else "")
+                       + self.chat.persistence())
+            q = []
+            if new:
+                q.append("Do these guardrails say what you mean? If yes, who approves them? Lumi applies a guardrail "
+                         "only after approve_guardrails is called with its rule_id and the approver's name.")
+            if not entries:
+                q.append("No line was read as a guardrail. Write each one as a sentence such as \"Closed Won deals must "
+                         "have an amount above 0\" or \"Every account must have an industry\", or use Gohvio's "
+                         "guardrail format (YAML).")
+            return self._base("add_guardrails", "needs_clarification" if q else "ok", summary, questions=q,
+                              untrusted_content=[{"source": "chat upload", "field": "text", "record": f["line"],
+                                                  "note": f["note"]} for f in parsed["flagged"]],
+                              data={"guardrails": self._chat_rows(entries), "not_read": parsed["not_read"],
+                                    "saved": self.chat.persistence()})
+        return self._run("add_guardrails", {"text": text}, go)
+
+    def approve_guardrails(self, rule_ids: List[str], approved_by: str) -> Result:
+        """Approve chat guardrails the user has seen and confirmed. Only these are applied."""
+        def go() -> Result:
+            done, missing, already = self.chat.approve(list(rule_ids)[:chat_gr.MAX_RULES], approved_by)
+            _ = self.kn  # reload, so this result records the fingerprint that now includes them
+            q = [f"No chat guardrail with rule_id {', '.join(missing)}. Run get_business_context to see the drafts."] \
+                if missing else []
+            summary = (f"{len(done)} guardrail(s) approved by {show(approved_by)}; Lumi applies them from now on in "
+                       "identify_discrepancies, reconcile_metrics and investigate_discrepancy. " if done else
+                       "No guardrail was approved. ")
+            summary += "".join(f"{e['rule_id']} was already approved by {show(e.get('approved_by', ''))}; "
+                               "that approval is kept. " for e in already) + self.chat.persistence()
+            return self._base("approve_guardrails", "needs_clarification" if q else "ok", summary, questions=q,
+                              data={"guardrails": self._chat_rows(done), "saved": self.chat.persistence()},
+                              versions=self.versions())
+        return self._run("approve_guardrails", {"rule_ids": list(rule_ids), "approved_by": approved_by}, go)
+
+    def remove_guardrails(self, rule_ids: List[str]) -> Result:
+        """Remove guardrails added in the chat (drafts or approved). guardrails.yaml is never changed."""
+        def go() -> Result:
+            removed, missing = self.chat.remove(list(rule_ids)[:chat_gr.MAX_RULES])
+            _ = self.kn
+            q = [f"No chat guardrail with rule_id {', '.join(missing)}."] if missing else []
+            return self._base("remove_guardrails", "needs_clarification" if q else "ok",
+                              f"{len(removed)} chat guardrail(s) removed. Rules in business/guardrails.yaml are "
+                              "changed only by editing that file.", questions=q, data={"removed": removed},
+                              versions=self.versions())
+        return self._run("remove_guardrails", {"rule_ids": list(rule_ids)}, go)
