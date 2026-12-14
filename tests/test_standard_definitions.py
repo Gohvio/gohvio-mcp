@@ -97,7 +97,7 @@ def test_a_workflow_can_reconcile_a_standard_definition_and_says_so(home):
     assert not any(c.cause == "COMMUNITY_DEFAULT" for c in r.findings)
     assert any("uses Gohvio's standard definition" in c.title for c in r.findings)
     rules = r.data["workflow"]["validation_rules"]
-    assert "Gohvio standard definition (not defined by your business): ARR" in rules
+    assert "Gohvio standard definition (your definitions have no entry named ARR): ARR" in rules
     assert not any(x.startswith("definition approved") for x in rules)
 
 
