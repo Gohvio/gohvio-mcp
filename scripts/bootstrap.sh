@@ -76,4 +76,4 @@ if [ ! -x "$ROOT/.venv/bin/pip" ]; then
   make_venv
 fi
 "$ROOT/.venv/bin/pip" install -e "$ROOT"
-echo "Installed. Next: .venv/bin/python scripts/make_demo.py"
+echo "Installed. Next: step 4 of the README (create your installation)."
