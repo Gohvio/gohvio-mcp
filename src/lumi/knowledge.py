@@ -354,7 +354,8 @@ class Knowledge:
         aliases = [_alias_words(a) for a in self.community.get("standard_aliases", {}).get(dict_core.term_key(name), [])]
         aliases = aliases or [_alias_words(name)]
         for t in self.definitions.terms:
-            if _names_alias(_alias_words(t.term), aliases):
+            # An entry the business marked removed or not_applicable is not asked about (Emily, 14 Dec 2026).
+            if t.status not in DECLINED and _names_alias(_alias_words(t.term), aliases):
                 return t.term
         return None
 

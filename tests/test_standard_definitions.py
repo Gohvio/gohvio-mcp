@@ -285,3 +285,23 @@ def test_business_context_does_not_offer_a_declined_alias_entry(home, status):
     d["terms"].append({"term": "Clients", "definition": "Old", "approved_by": "CFO", "status": status})
     p.write_text(yaml.safe_dump(d))
     assert not any("which may be what" in q for q in _engine(home).get_business_context("Customer").questions)
+
+
+@pytest.mark.parametrize("status,asked", [("active", True), ("removed", False), ("not_applicable", False)])
+def test_every_tool_skips_an_alias_entry_the_business_removed(home, deals, status, asked):
+    """Emily, 14 Dec 2026: "Yes, skip removed". Clients still counts as Customer; only an entry the
+    business itself marked removed or not_applicable is skipped, the same in all four tools."""
+    p = home / "business/definitions.yaml"
+    d = yaml.safe_load(p.read_text())
+    d["terms"].append({"term": "Clients", "definition": "Accounts with a paid invoice", "approved_by": "CFO",
+                       "status": status})
+    p.write_text(yaml.safe_dump(d))
+    e = _engine(home)
+    wf = e.draft_workflow(WorkflowInput(name="Monthly check", objective="Monthly reconciliation",
+                                        kind="metric_reconciliation", terms=["Customer"],
+                                        sources=[SourceRef(system="file", object="deal",
+                                                           path=str(DATA / "hubspot_deals.csv"))]))
+    results = [e.reconcile_metrics("Customer", list(deals), YEAR), e.get_data_dictionary("Customer"),
+               wf, e.get_business_context("customer reconciliation")]
+    for r in results:
+        assert any('"Clients"' in q for q in r.questions) is asked, r.tool
