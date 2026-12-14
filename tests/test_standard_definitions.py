@@ -225,3 +225,17 @@ def test_the_dictionary_also_asks_about_an_alias(home):
     r = _engine(home).get_data_dictionary("ARR")
     assert r.status == "needs_clarification" and any('Your business defines "Annual Recurring Revenue"' in q
                                                      for q in r.questions)
+
+
+@pytest.mark.parametrize("term,name", [("ARR", "Annual Recurring Revenue"), ("Customer", "Client")])
+def test_a_workflow_draft_asks_about_an_alias_too(home, term, name):
+    """Hulk, 14 Dec 2026: every tool asks the same question about an alias, workflows included."""
+    p = home / "business/definitions.yaml"
+    d = yaml.safe_load(p.read_text())
+    d["terms"] = [x for x in d["terms"] if x["term"] != term]
+    d["terms"].append({"term": name, "definition": "Ours", "approved_by": "CFO"})
+    p.write_text(yaml.safe_dump(d))
+    r = _engine(home).draft_workflow(WorkflowInput(
+        name="Monthly check", objective="Monthly reconciliation", kind="metric_reconciliation", terms=[term],
+        sources=[SourceRef(system="file", object="deal", path=str(DATA / "hubspot_deals.csv"))]))
+    assert r.status == "needs_clarification" and any(f'Your business defines "{name}"' in q for q in r.questions)

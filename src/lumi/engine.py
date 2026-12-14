@@ -272,7 +272,7 @@ class LumiEngine:
                          for k, t in sorted(kn.community["default_terms"].items()) if k in waits]
             waiting = [t for t in kn.definitions.terms if not t.approved and t.status not in DECLINED]
             summary = (f"{len(entries)} approved business term(s); {len(defaults)} Gohvio standard definition(s) in use for "
-                       "terms your business has not defined.")
+                       "terms with no entry of that name in your definitions.")
             if not_applied:
                 summary += f" {len(not_applied)} business term(s) are not approved and are not applied."
             return self._base("get_data_dictionary", "needs_clarification" if waiting else "ok", summary,

@@ -136,7 +136,7 @@ def show(value: str) -> str:
 def _alias_words(text: str) -> List[str]:
     """Words for alias matching: Unicode folded (ＡＲＲ, Cyrillic а), case and punctuation ignored,
     spelled-out letters joined (A.R.R. -> arr), and a plural s dropped (Clients -> client)."""
-    s = unicodedata.normalize("NFKC", text).casefold().replace("\u0430", "a").replace("\u0440", "r")  # Cyrillic а, р
+    s = unicodedata.normalize("NFKC", text).casefold().replace("\u0430", "a").replace("\u0440", "r")  # Cyrillic а, р transliterated
     words = re.sub(r"[^\w]+|_", " ", s).split()
     joined: List[str] = []
     i = 0
@@ -145,7 +145,7 @@ def _alias_words(text: str) -> List[str]:
             j = i
             while j < len(words) and len(words[j]) == 1:
                 j += 1
-            joined.append("".join(words[i:j])) if j - i > 1 else joined.append(words[i])
+            joined.append("".join(words[i:j]) if j - i > 1 else words[i])
             i = j
         else:
             joined.append(words[i])
