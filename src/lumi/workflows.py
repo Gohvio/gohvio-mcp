@@ -61,8 +61,9 @@ def draft(wf: WorkflowInput, kn: Knowledge, connected: List[Dict[str, Any]]) -> 
                                         f'your definitions have no entry named "{r.term.term}". ' + (kn.standard_note(name) or
                                         "Add your own to definitions.yaml to change it.")))
             if alike := kn.lookalike(name):  # same question as reconcile_metrics and get_data_dictionary
-                fail("LOOKALIKE", f'Your business defines "{alike}". If that is what you mean by "{r.term.term}", '
-                                  f'use "{alike}" in this workflow instead; otherwise it uses Gohvio\'s standard definition.')
+                fail("LOOKALIKE", kn.not_applicable_question(r.term.term, alike) or
+                     f'Your business defines "{alike}". If that is what you mean by "{r.term.term}", '
+                     f'use "{alike}" in this workflow instead; otherwise it uses Gohvio\'s standard definition.')
         elif r.layer != "business":
             fail("COMMUNITY_DEFAULT", f'"{name}" only has Gohvio\'s standard definition; the business has not defined it.')
         elif conflict := kn.term_conflict(name):
