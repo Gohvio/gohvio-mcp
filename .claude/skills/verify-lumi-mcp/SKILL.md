@@ -28,7 +28,7 @@ There is no long-lived server: an MCP stdio server lives as long as its client.
 Read-only. It loads the server in process and checks:
 - the version;
 - the mirrored core commit;
-- exactly 8 tools, all `readOnlyHint`.
+- exactly 11 tools: 8 `readOnlyHint`, plus the 3 chat-guardrail tools, which change only Lumi's own saved guardrails.
 
 Run it first whenever anything looks off.
 

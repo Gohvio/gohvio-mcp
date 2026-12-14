@@ -45,7 +45,7 @@ See [SECURITY.md](../SECURITY.md) and [RESPONSIBILITIES.md](../RESPONSIBILITIES.
 
 ## 5. MCP specifications
 
-**Tools.** All are annotated `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`. Each returns the `Result` envelope as structured content. The text content is the summary, not a second copy of that JSON. `outputSchema` names the envelope once per tool; it does not repeat every nested model. `scripts/measure_tokens.py` fails if the tool list or a typical call grows sharply.
+**Tools.** The eight analysis tools are annotated `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`. `add_guardrails`, `approve_guardrails` and `remove_guardrails` are `readOnlyHint: false`, `openWorldHint: false`: they change only Lumi's own chat guardrails (`src/lumi/chat_guardrails.py`), never a source system. Each returns the `Result` envelope as structured content. The text content is the summary, not a second copy of that JSON. `outputSchema` names the envelope once per tool; it does not repeat every nested model. `scripts/measure_tokens.py` fails if the tool list or a typical call grows sharply.
 
 | Tool | Input | Notes |
 |---|---|---|

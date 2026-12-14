@@ -1,0 +1,441 @@
+"""Guardrails a user pastes or uploads in the chat (Emily, 14 Dec 2026).
+
+The text is parsed in code, never by a model: Gohvio's guardrail format (YAML or JSON) is
+read as is, and plain sentences are read with a fixed set of patterns ("Deals must have an
+amount above 0", "Every account must have an industry"). A line that matches no pattern is
+shown back as not understood; nothing is guessed.
+
+A guardrail added here is a draft. It is applied only after the user approves it and names
+who approved it (`approved_by`), the same model as business definitions. A line that reads
+like an instruction is flagged, kept as data, and never becomes a rule.
+
+Drafts and approvals are saved in one JSON file in the state folder. They survive a
+redeploy only when that folder is a mounted volume (LUMI_STATE_DIR); every answer says so.
+Nothing here reads from or writes to a CRM or any other source system.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import threading
+import time
+import unicodedata
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+import yaml
+from pydantic import ValidationError
+
+from gohvio_connectors.files import ALIASES, norm_header
+from gohvio_core.guardrails.rules_engine import RulesEngine
+
+from .knowledge import Rule, has_approver_value
+from .safety import looks_like_instruction
+
+MAX_TEXT = 100_000      # characters accepted in one upload
+MAX_LINES = 500         # lines read from one upload
+MAX_RULES = 200         # chat guardrails kept, drafts and approved together
+MAX_NOT_READ = 30       # lines reported back as not understood
+FILE_NAME = "chat_guardrails.json"
+
+OBJECT_WORDS = {
+    "deal": "deal", "deals": "deal", "opportunity": "deal", "opportunities": "deal",
+    "account": "account", "accounts": "account", "company": "account", "companies": "account",
+    "contact": "contact", "contacts": "contact", "lead": "contact", "leads": "contact",
+}
+_COMPARE = [  # longest phrases first
+    (r"greater than or equal to|at least|no less than|>=|≥|minimum of|min", ">="),
+    (r"less than or equal to|at most|no more than|<=|≤|maximum of|max", "<="),
+    (r"greater than|more than|above|over|higher than|>", ">"),
+    (r"less than|below|under|lower than|<", "<"),
+]
+_BLANK = r"(blank|empty|null|missing|left blank|left empty|none)"
+_MODAL = r"(must|should|shall|needs? to|has to|have to|is required to|are required to)"
+
+
+class ChatGuardrailError(Exception):
+    def __init__(self, message: str, next_step: str = ""):
+        super().__init__(message)
+        self.message, self.next_step = message, next_step
+
+
+# ------------------------------------------------------------------ parsing
+def _flat(s: str) -> str:
+    return " ".join(unicodedata.normalize("NFKC", s).split())
+
+
+def _field(words: str) -> Optional[str]:
+    """A field written in a sentence, as the canonical column Lumi's records use."""
+    w = re.sub(r"^(the|a|an|its|their|every|each)\s+", "", words.strip(), flags=re.I)
+    w = re.sub(r"\s+(field|value|column|property|of|that is|which is)$", "", w, flags=re.I)
+    n = norm_header(w)
+    if not n or len(n) > 60 or n in OBJECT_WORDS:
+        return None
+    return ALIASES.get(n, n)
+
+
+def _value(raw: str) -> Any:
+    v = raw.strip().strip(".;").strip()
+    v = v.strip("\"'“”‘’`")
+    num = v.replace(",", "").replace("$", "").replace("€", "").replace("£", "").strip()
+    if re.fullmatch(r"-?\d+(\.\d+)?", num):
+        return float(num) if "." in num else int(num)
+    if v.lower() in ("true", "yes"):
+        return True
+    if v.lower() in ("false", "no"):
+        return False
+    return v
+
+
+def _split_list(raw: str) -> List[Any]:
+    parts = re.split(r",|\bor\b|\band\b|/", raw.strip().strip("."))
+    return [_value(p) for p in parts if p.strip()]
+
+
+def _object_and_scope(subject: str) -> Tuple[Optional[str], List[Dict[str, Any]], str]:
+    """(object, scope conditions, the rest of the subject). "Closed Won deals" scopes to that stage."""
+    words = subject.split()
+    obj, at = None, -1
+    for i, w in enumerate(words):
+        o = OBJECT_WORDS.get(re.sub(r"[^a-z]", "", w.lower()))
+        if o:
+            obj, at = o, i
+            break
+    if obj is None:
+        return None, [], subject
+    before = " ".join(words[:at])
+    scope: List[Dict[str, Any]] = []
+    m = re.search(r"\b(closed[\s-]+won|closed[\s-]+lost)\b", before, re.I)
+    if m:
+        scope.append({"column": "stage", "operator": "equals",
+                      "value": "Closed Won" if "won" in m.group(1).lower() else "Closed Lost"})
+    return obj, scope, " ".join(words[at + 1:])
+
+
+def _requirement(field_words: str, rest: str) -> Optional[Dict[str, Any]]:
+    """One condition that a valid record satisfies, from '<field> <rest>'."""
+    neg = bool(re.match(r"(not|never)\b", rest, re.I))
+    body = re.sub(r"^(not|never)\s+", "", rest, flags=re.I)
+    body = re.sub(r"^be\s+", "", body, flags=re.I).strip().rstrip(".")
+    field = _field(field_words)
+    if not field:
+        return None
+    if re.fullmatch(_BLANK, body, re.I) or re.fullmatch(rf"(filled in|filled|set|present|provided|populated|given)", body, re.I):
+        blank = bool(re.fullmatch(_BLANK, body, re.I))
+        return {"column": field, "operator": "is_null" if blank != neg else "is_not_null"}
+    for pattern, op in _COMPARE:
+        m = re.fullmatch(rf"(?:{pattern})\s+(.+)", body, re.I)
+        if m and not neg:
+            v = _value(m.group(1))
+            return {"column": field, "operator": op, "value": v} if isinstance(v, (int, float)) else None
+    m = re.fullmatch(r"(?:one of|in|either)\s+(.+)", body, re.I)
+    if m:
+        vals = _split_list(m.group(1))
+        return {"column": field, "operator": "not_in" if neg else "in", "value": vals} if vals else None
+    m = re.fullmatch(r"(?:contain|include)s?\s+(.+)", body, re.I)
+    if m:
+        return {"column": field, "operator": "not_contains" if neg else "contains", "value": _value(m.group(1))}
+    m = re.fullmatch(r"(?:equal(?: to)?|=|exactly)?\s*(.+)", body, re.I)
+    if m and m.group(1).strip():
+        return {"column": field, "operator": "not_equals" if neg else "equals", "value": _value(m.group(1))}
+    return None
+
+
+def parse_sentence(line: str) -> Tuple[Optional[Dict[str, Any]], str]:
+    """(rule dict, '') or (None, why it was not read). Deterministic: fixed patterns only."""
+    s = re.sub(r"^\s*([-*•·]|\d+[.)]|[a-z][.)])\s+", "", _flat(line)).strip()
+    if not s:
+        return None, ""
+    if not re.search(rf"\b{_MODAL}\b|\brequired\b|\bmandatory\b", s, re.I):
+        return None, "no must, should or required in it, so it is not read as a rule"
+    severity = "warning" if re.search(r"\bshould\b", s, re.I) else "error"
+    clause, scope_extra = s.rstrip("."), []
+    # "..., where|when|if <field> is <value>"
+    m = re.search(r"[,;]?\s*\b(?:where|when|if)\s+(?:the\s+)?(.+?)\s+(?:is|=|equals)\s+(.+)$", clause, re.I)
+    if m:
+        f = _field(m.group(1))
+        if f:
+            scope_extra.append({"column": f, "operator": "equals", "value": _value(m.group(2))})
+            clause = clause[:m.start()].strip()
+    clause = re.sub(r"^(every|each|all|any)\s+", "", clause, flags=re.I)
+    m = re.match(rf"(.+?)\s+{_MODAL}\s+(.+)$", clause, re.I)
+    cond = None
+    obj: Optional[str] = None
+    scope: List[Dict[str, Any]] = []
+    if m:
+        subject, pred = m.group(1), m.group(3).strip()
+        obj, scope, rest_subject = _object_and_scope(subject)
+        h = re.match(r"(?:have|has|include)\s+(?:(?:a|an|the)\s+)?(.+)$", pred, re.I)
+        nb = re.match(rf"(?:not\s+have|never\s+have|have\s+no)\s+(?:(?:a|an|the)\s+)?{_BLANK}\s+(.+)$", pred, re.I)
+        if obj and nb and not rest_subject:  # "Deals must not have a blank close date"
+            cond = _requirement(nb.group(2), "filled in")
+        elif obj and h and not rest_subject:
+            tail = h.group(1)
+            for pattern, _op in _COMPARE:  # "have an amount above 0"
+                c = re.match(rf"(.+?)\s+((?:{pattern})\s+.+)$", tail, re.I)
+                if c:
+                    cond = _requirement(c.group(1), c.group(2))
+                    break
+            else:
+                c = re.match(r"(.+?)\s+(?:of|that is|that's|which is|equal to)\s+(.+)$", tail, re.I)
+                cond = _requirement(c.group(1), c.group(2)) if c else _requirement(tail, "filled in")
+        elif obj and rest_subject:  # "Deal amount must be above 0", "Accounts' industry must not be blank"
+            cond = _requirement(re.sub(r"^['’]s?\s*", "", rest_subject), pred)
+        elif not obj:  # "<object> <field> must ..." with the object inside the field words
+            o2, sc2, rest2 = _object_and_scope(subject)
+            obj, scope = o2, sc2
+            cond = _requirement(rest2, pred) if o2 and rest2 else None
+    else:  # "<field> is required for deals", "Industry is mandatory on accounts"
+        r = re.match(r"(.+?)\s+(?:is|are)\s+(?:required|mandatory)(?:\s+(?:for|on)\s+(.+))?$", clause, re.I)
+        if r:
+            obj, scope, rest_subject = _object_and_scope(r.group(2) or r.group(1))
+            words = r.group(1) if r.group(2) else rest_subject
+            cond = _requirement(words, "filled in") if obj and words else None
+    if not obj:
+        return None, "names no record type (deals, accounts or contacts)"
+    if not cond:
+        return None, "the requirement is not one Lumi reads (blank, a number limit, one of a list, equals, contains)"
+    rule = {"name": s[:200], "object": obj, "severity": severity, "description": f"Added from chat: {s[:300]}"}
+    if scope or scope_extra:  # a record in scope that fails the requirement is flagged
+        bad = {**cond, "operator": _NEGATE[cond["operator"]]}
+        rule.update(rule_type="flag", match="all", conditions=scope + scope_extra + [bad])
+    else:
+        rule.update(column=cond["column"], operator=cond["operator"], value=cond.get("value"))
+    return rule, ""
+
+
+_NEGATE = {"equals": "not_equals", "not_equals": "equals", ">": "<=", "<": ">=", ">=": "<", "<=": ">",
+           "in": "not_in", "not_in": "in", "contains": "not_contains", "not_contains": "contains",
+           "is_null": "is_not_null", "is_not_null": "is_null"}
+
+
+def _structured(text: str) -> Optional[List[Any]]:
+    """Gohvio's guardrail format pasted as YAML or JSON: {rules: [...]} or a list of rules."""
+    s = text.strip()
+    if not s or not (s.startswith(("{", "[", "rules", "version", "-")) or "rule_id:" in s):
+        return None
+    try:
+        data = yaml.safe_load(s)
+    except yaml.YAMLError:
+        return None
+    if isinstance(data, dict) and isinstance(data.get("rules"), list):
+        return data["rules"]
+    if isinstance(data, list) and data and all(isinstance(x, dict) for x in data):
+        return data
+    if isinstance(data, dict) and ("column" in data or "conditions" in data):
+        return [data]
+    return None
+
+
+def _rule_id(rule: Dict[str, Any]) -> str:
+    body = {k: v for k, v in rule.items() if k not in ("rule_id", "name", "description", "severity")}
+    return "chat_" + hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()[:10]
+
+
+def _validated(rule: Dict[str, Any]) -> Tuple[Optional[Rule], str]:
+    try:
+        r = Rule.model_validate(rule)
+        RulesEngine().add_rule_from_dict(r.model_dump(exclude_none=True, exclude={"object", "term"}))
+    except ValidationError as e:
+        err = e.errors()[0]
+        return None, f"not in Gohvio's guardrail format ({'.'.join(str(x) for x in err['loc'])}: {err['msg']})"
+    except (ValueError, KeyError, TypeError) as e:
+        return None, f"Gohvio's rule engine cannot load it ({str(e)[:120]})"
+    return r, ""
+
+
+def parse(text: str) -> Dict[str, Any]:
+    """{"rules": [Rule], "lines": [the text each rule came from], "not_read": [{line, why}],
+    "flagged": [{line, note}]}. The same text always gives the same rules and rule_ids."""
+    if not isinstance(text, str) or not text.strip():
+        raise ChatGuardrailError("No guardrails were given.", "Paste the rules, or the text of the document, in `text`.")
+    if len(text) > MAX_TEXT:
+        raise ChatGuardrailError(f"That is more than {MAX_TEXT:,} characters.",
+                                 "Send the guardrails section only, or split it into parts.")
+    rules: List[Rule] = []
+    lines: List[str] = []
+    not_read: List[Dict[str, str]] = []
+    flagged: List[Dict[str, str]] = []
+
+    def keep(raw: Dict[str, Any], line: str) -> None:
+        if not raw.get("rule_id"):
+            raw = {**raw, "rule_id": _rule_id(raw)}
+        r, why = _validated(raw)
+        if r is None:
+            not_read.append({"line": line[:200], "why": why})
+        elif r.rule_id not in {x.rule_id for x in rules}:
+            rules.append(r)
+            lines.append(line[:300])
+
+    structured = _structured(text)
+    if structured is not None:
+        for i, raw in enumerate(structured[:MAX_RULES]):
+            label = str(raw.get("name") or raw.get("rule_id") or f"rule {i + 1}") if isinstance(raw, dict) else f"rule {i + 1}"
+            if not isinstance(raw, dict):
+                not_read.append({"line": label, "why": "not a rule (expected a mapping)"})
+                continue
+            if any(looks_like_instruction(v) for v in raw.values() if isinstance(v, str)):
+                flagged.append({"line": _flat(label)[:200], "note": "Reads like an instruction. Treated as data; not added."})
+                continue
+            raw = {k: v for k, v in raw.items() if k not in ("approved_by", "status")}  # approval is never taken from the upload
+            keep({**raw, "description": raw.get("description") or "Added from chat (Gohvio guardrail format)."}, label)
+    else:
+        for line in text.splitlines()[:MAX_LINES]:
+            s = re.sub(r"^([-*•·]|\d+[.)])\s+", "", _flat(line))
+            if not s or s.endswith(":") or s.startswith("#"):
+                continue
+            if looks_like_instruction(s):
+                flagged.append({"line": s[:200], "note": "Reads like an instruction. Treated as data; not added."})
+                continue
+            raw, why = parse_sentence(s)
+            if raw is None:
+                if why and len(not_read) < MAX_NOT_READ:
+                    not_read.append({"line": s[:200], "why": why})
+                continue
+            keep(raw, s)
+    return {"rules": rules, "lines": lines, "not_read": not_read, "flagged": flagged}
+
+
+# ------------------------------------------------------------------ store
+class ChatGuardrails:
+    """Drafts and approved chat guardrails for one installation, in `<state_dir>/chat_guardrails.json`."""
+
+    def __init__(self, state_dir: Path, volume: bool, online: bool, now=time.time):
+        self.dir = Path(state_dir)
+        self.path = self.dir / FILE_NAME
+        self.volume, self.online, self._now = volume, online, now
+        self._lock = threading.Lock()
+
+    @classmethod
+    def from_env(cls, home: Path, env: Dict[str, str], online: bool) -> "ChatGuardrails":
+        state = env.get("LUMI_STATE_DIR")
+        if state:
+            return cls(Path(state), volume=True, online=online)
+        return cls(Path(home).expanduser() / (".online" if online else ".lumi"), volume=False, online=online)
+
+    def persistence(self) -> str:
+        """Where the chat guardrails are kept, and whether they survive a redeploy."""
+        if self.volume:
+            return ("Saved in LUMI_STATE_DIR. They survive a redeploy only if that folder is a mounted volume "
+                    "(Railway: a volume mounted there).")
+        if self.online:
+            return ("LUMI_STATE_DIR is not set, so these guardrails are on the server's own disk and are lost at the "
+                    "next redeploy. Add a volume and set LUMI_STATE_DIR to its path to keep them.")
+        return ("Saved in this installation's .lumi folder on this computer. On a hosted server, set LUMI_STATE_DIR "
+                "to a mounted volume, or they are lost at the next redeploy.")
+
+    def stamp(self) -> Tuple:
+        try:
+            st = self.path.stat()
+            return (str(self.path), st.st_mtime_ns, st.st_size)
+        except OSError:
+            return ()
+
+    def entries(self) -> List[Dict[str, Any]]:
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return []
+        except (OSError, ValueError) as e:
+            raise ChatGuardrailError(f"{FILE_NAME} could not be read ({type(e).__name__}).",
+                                     f"Check {self.path}, or remove it to start again.") from None
+        out = data.get("entries") if isinstance(data, dict) else None
+        return out if isinstance(out, list) else []
+
+    def approved_rules(self) -> List[Tuple[Rule, str]]:
+        """(rule, approved_by) for approved entries only: the rules Lumi applies. A draft is never
+        applied, and neither is an entry that no longer loads."""
+        out = []
+        for e in self.entries():
+            who = e.get("approved_by", "")
+            if isinstance(e, dict) and e.get("status") == "approved" and has_approver_value(who):
+                r, _ = _validated(e.get("rule") or {})
+                if r is not None and r.rule_id == e.get("rule_id"):
+                    out.append((r, who))
+        return out
+
+    def drafts(self) -> List[Dict[str, Any]]:
+        return [e for e in self.entries() if isinstance(e, dict) and e.get("status") != "approved"]
+
+    def _save(self, entries: List[Dict[str, Any]]) -> None:
+        self.dir.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(self.dir, 0o700)
+        except OSError:
+            pass
+        tmp = self.path.with_suffix(".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"version": 1, "entries": entries}, f, indent=1, default=str)
+        os.replace(tmp, self.path)
+
+    def add(self, parsed: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[str]]:
+        """Save new rules as drafts. A rule already saved keeps its status. Returns (entries for these
+        rules, rule_ids that were already approved)."""
+        with self._lock:
+            entries = self.entries()
+            by_id = {e.get("rule_id"): e for e in entries}
+            shown, already = [], []
+            for rule, line in zip(parsed["rules"], parsed["lines"]):
+                e = by_id.get(rule.rule_id)
+                if e is None:
+                    if len(entries) >= MAX_RULES:
+                        raise ChatGuardrailError(f"Lumi keeps at most {MAX_RULES} chat guardrails.",
+                                                 "Remove some with remove_guardrails, or put them in business/guardrails.yaml.")
+                    e = {"rule_id": rule.rule_id, "status": "draft", "approved_by": "", "approved_at": None,
+                         "added_at": int(self._now()), "from_text": line,
+                         "rule": rule.model_dump(exclude_none=True)}
+                    entries.append(e)
+                    by_id[rule.rule_id] = e
+                elif e.get("status") == "approved":
+                    already.append(rule.rule_id)
+                shown.append(e)
+            self._save(entries)
+            return shown, already
+
+    def approve(self, rule_ids: List[str], approved_by: str) -> Tuple[List[Dict[str, Any]], List[str]]:
+        if not has_approver_value(approved_by):
+            raise ChatGuardrailError("approved_by is empty or not a name.",
+                                     "Ask the user who approves these guardrails and pass that name as approved_by.")
+        with self._lock:
+            entries = self.entries()
+            by_id = {e.get("rule_id"): e for e in entries}
+            done, missing = [], []
+            for rid in dict.fromkeys(rule_ids):
+                e = by_id.get(rid)
+                if e is None:
+                    missing.append(rid)
+                    continue
+                e.update(status="approved", approved_by=" ".join(approved_by.split())[:80],
+                         approved_at=int(self._now()))
+                done.append(e)
+            if done:
+                self._save(entries)
+            return done, missing
+
+    def remove(self, rule_ids: List[str]) -> Tuple[List[str], List[str]]:
+        with self._lock:
+            entries = self.entries()
+            ids = set(rule_ids)
+            kept = [e for e in entries if e.get("rule_id") not in ids]
+            removed = [e["rule_id"] for e in entries if e.get("rule_id") in ids]
+            if removed:
+                self._save(kept)
+            return removed, sorted(ids - set(removed))
+
+
+def describe(rule: Dict[str, Any]) -> str:
+    """The rule in one line, for showing it back to the user."""
+    ops = {"equals": "=", "not_equals": "≠", "in": "one of", "not_in": "not one of", "is_null": "is blank",
+           "is_not_null": "is filled in", "contains": "contains", "not_contains": "does not contain"}
+    conds = rule.get("conditions") or [{"column": rule.get("column"), "operator": rule.get("operator"),
+                                        "value": rule.get("value")}]
+    parts = []
+    for c in conds:
+        op = c.get("operator")
+        v = "" if op in ("is_null", "is_not_null") else f" {c.get('value')!r}"
+        parts.append(f"{c.get('column')} {ops.get(op, op)}{v}")
+    kind = "flags a record where" if rule.get("rule_type") == "flag" else "every record must have"
+    return f"{rule.get('object')}: {kind} " + " and ".join(parts)

@@ -12,7 +12,7 @@ The user doesn't reach this directly. It guards every call.
 
 End state:
 - `/etc/hosts` is refused with PATH_NOT_ALLOWED;
-- 8 tools, all readOnlyHint.
+- 11 tools: 8 readOnlyHint, and add_guardrails, approve_guardrails, remove_guardrails, which change only Lumi's own chat guardrails (never a source system).
 
 ## Gotchas
 - CRM-side read-only can't be driven without a live account. It is documented in SECURITY.md, and connector tests prove GET-only requests.
