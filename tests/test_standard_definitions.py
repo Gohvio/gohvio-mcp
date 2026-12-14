@@ -277,9 +277,9 @@ def test_business_context_recurring_revenue_topic_is_not_arr(home):
     assert any("which may be what \"ARR\"" in q for q in _engine(home).get_business_context("ARR").questions)
 
 
-@pytest.mark.parametrize("status", ["removed"])
-def test_business_context_does_not_offer_a_declined_alias_entry(home, status):
+def test_business_context_does_not_offer_a_removed_alias_entry(home):
     """Hulk, 14 Dec 2026: a "Clients" entry the business removed is not offered as Customer."""
+    status = "removed"
     p = home / "business/definitions.yaml"
     d = yaml.safe_load(p.read_text())
     d["terms"].append({"term": "Clients", "definition": "Old", "approved_by": "CFO", "status": status})
@@ -318,4 +318,6 @@ def test_a_not_applicable_arr_alias_is_asked_about_not_overridden(home, deals):
                        "status": "not_applicable"})
     p.write_text(yaml.safe_dump(d))
     r = _engine(home).reconcile_metrics("ARR", list(deals), YEAR)
-    assert r.status == "needs_clarification" and any('"Annual Recurring Revenue"' in q for q in r.questions)
+    assert r.status == "needs_clarification"
+    assert any('marked "Annual Recurring Revenue" not_applicable' in q and "disregard" in q for q in r.questions)
+    assert not any("ask for" in q for q in r.questions)  # never suggests using an entry marked not applicable

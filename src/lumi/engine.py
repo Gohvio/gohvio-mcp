@@ -160,7 +160,8 @@ class LumiEngine:
                          "business/definitions.yaml; the demo installation shows the format.")
             alias = [(std, t) for std, t in (kn.alias_entries(topic) if topic else []) if t not in terms]
             terms += [t for _, t in alias]  # the business's own entry under another name (Emily, 14 Dec 2026)
-            q += [f'Your business defines "{t.term}", which may be what "{std}" means here. Confirm it before '
+            q += [kn.not_applicable_question(std, t.term) or
+                  f'Your business defines "{t.term}", which may be what "{std}" means here. Confirm it before '
                   f'using it; otherwise Gohvio\'s standard definition of "{std}" applies.' for std, t in alias]
             if kn.definitions.terms and topic and not terms and (s := kn.suggest(topic)):
                 q.append(f'No definition matches "{topic}". Did you mean "{s}"?')
@@ -260,7 +261,8 @@ class LumiEngine:
                 else:
                     summary = f'1 approved definition: "{r.term.term}" (approved_by: {show(r.term.approved_by)}).'
                 alike = kn.lookalike(term) if r.layer == "community_default" else None
-                ask = [f'Your business defines "{alike}". If that is what you mean by "{r.term.term}", ask for '
+                ask = [kn.not_applicable_question(r.term.term, alike) or
+                       f'Your business defines "{alike}". If that is what you mean by "{r.term.term}", ask for '
                        f'"{alike}" instead; this answer uses Gohvio\'s standard definition.'] if alike else []
                 return self._base("get_data_dictionary", "needs_clarification" if ask else "ok", summary,
                                   definitions_applied=self._applied([r.term.term]),
@@ -414,7 +416,8 @@ class LumiEngine:
             q = [n for n in notes if any(k in n for k in ("currenc", "no record matches Gohvio", "counted as 0",
                                                           "no total is given because"))]
             if standard and (alike := kn.lookalike(term)) and dict_core.term_key(alike) != dict_core.term_key(term):
-                q.append(f'Your business defines "{alike}". If that is what you mean by "{t.term}", ask for "{alike}" '
+                q.append(kn.not_applicable_question(t.term, alike) or
+                         f'Your business defines "{alike}". If that is what you mean by "{t.term}", ask for "{alike}" '
                          f"instead; this answer uses Gohvio's standard definition of {t.term}.")
             desc = metrics.describe(t.compute)
             if period is None and t.compute.date_field:  # say it: no period means every date counts

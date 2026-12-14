@@ -360,6 +360,15 @@ class Knowledge:
                 return t.term
         return None
 
+    def not_applicable_question(self, std: str, alike: str) -> Optional[str]:
+        """The question for an alias entry the business marked not_applicable (Xavier, 14 Dec 2026):
+        it names the mark, instead of suggesting the entry be used."""
+        if any(t.status == "not_applicable" for t in self.business_entries(alike)):
+            return (f'Your business marked "{alike}" not_applicable. If that means "{std}" does not apply to you, '
+                    f'disregard Gohvio\'s standard "{std}"; otherwise remove that mark or add "{std}" to '
+                    "definitions.yaml.")
+        return None
+
     def alias_entries(self, topic: str) -> List[Tuple[str, Term]]:
         """(standard term, business entry) pairs for a topic that names a Gohvio standard term
         ("customer reconciliation" names Customer): the business's entries under one of that
