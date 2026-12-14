@@ -1,7 +1,8 @@
-"""gohvio-lumi-mcp: run the server over stdio, or set up an installation.
+"""gohvio-lumi-mcp: run the server over stdio, online, or set up an installation.
 
     gohvio-lumi-mcp init --home ~/gohvio-acme --id acme --name "Acme Inc"
     gohvio-lumi-mcp --home ~/gohvio-acme            # stdio server for any MCP client
+    gohvio-lumi-mcp --home ~/gohvio-acme --http     # online, for one owner (needs LUMI_OWNER_KEY)
 """
 from __future__ import annotations
 
@@ -19,6 +20,11 @@ def main(argv: list[str] | None = None) -> int:
                     help="this business's installation folder (or set GOHVIO_HOME)")
     ap.add_argument("--id", help="init: installation id, e.g. acme")
     ap.add_argument("--name", default="", help="init: business name")
+    ap.add_argument("--http", action="store_true", default=os.environ.get("LUMI_HTTP") == "1",
+                    help="serve online (streamable HTTP) for one owner; needs LUMI_OWNER_KEY")
+    ap.add_argument("--host", default=os.environ.get("LUMI_HOST", "127.0.0.1"),
+                    help="online: address to listen on (0.0.0.0 on a server)")
+    ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8000")), help="online: port")
     args = ap.parse_args(argv)
     if not args.home:
         ap.error("--home (or GOHVIO_HOME) is required: one folder per business")
@@ -38,8 +44,18 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     from lumi.instance import InstanceError, loose_permissions
     from gohvio_mcp.server import build
+    owner_auth = None
+    if args.http:
+        from gohvio_mcp import online
+        try:
+            url = online.public_url_from_env(dict(os.environ), args.port)
+            state = Path(os.environ.get("LUMI_STATE_DIR") or (home.expanduser() / ".online"))
+            owner_auth = online.OwnerAuth(os.environ.get("LUMI_OWNER_KEY", ""), url, state)
+        except online.OnlineConfigError as e:
+            print(str(e), file=sys.stderr)
+            return 1
     try:
-        server = build(home)
+        server = build(home, owner_auth=owner_auth)
     except InstanceError as e:
         print(f"{e.message} {e.next_step}", file=sys.stderr)
         return 1
@@ -47,6 +63,16 @@ def main(argv: list[str] | None = None) -> int:
     if loose:
         print("Warning: other users on this machine can read parts of this installation, e.g. "
               f"{loose[0]}. Run: chmod -R go-rwx '{home}'", file=sys.stderr)
+    if owner_auth is not None:
+        from urllib.parse import urlparse
+        from mcp.server.transport_security import TransportSecuritySettings
+        public = urlparse(owner_auth.public_url)
+        hosts = [public.netloc, f"localhost:{args.port}", f"127.0.0.1:{args.port}"]
+        print(f"Lumi online at {owner_auth.public_url}/mcp (owner sign-in at /login).", file=sys.stderr)
+        server.run("streamable-http", host=args.host, port=args.port,
+                   transport_security=TransportSecuritySettings(allowed_hosts=hosts,
+                                                                allowed_origins=[owner_auth.public_url]))
+        return 0
     server.run("stdio")
     return 0
 

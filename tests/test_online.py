@@ -1,0 +1,158 @@
+"""Online mode (Emily, 14 Dec 2026, option A): one owner, OAuth, nobody else gets in."""
+import base64
+import hashlib
+import json
+import secrets
+from urllib.parse import parse_qs, urlparse
+
+import anyio
+import pytest
+from starlette.testclient import TestClient
+
+from conftest import DATA
+from gohvio_mcp import online
+from gohvio_mcp.server import build
+
+KEY = "owner-key-for-tests-0123456789"
+BASE = "http://localhost:8765"
+REDIRECT = "https://chatgpt.com/connector_platform_oauth_redirect"
+
+
+@pytest.fixture
+def server(home, tmp_path):
+    auth = online.OwnerAuth(KEY, BASE, tmp_path / "state")
+    mcp = build(home, owner_auth=auth)
+    app = mcp.streamable_http_app()
+    with TestClient(app, base_url=BASE, follow_redirects=False) as c:
+        yield c, auth, tmp_path / "state"
+
+
+def _register(c):
+    r = c.post("/register", json={"redirect_uris": [REDIRECT], "client_name": "Test app",
+                                  "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"],
+                                  "token_endpoint_auth_method": "client_secret_post"})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def _sign_in(c, reg, key=KEY):
+    verifier = secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    r = c.get("/authorize", params={"response_type": "code", "client_id": reg["client_id"], "redirect_uri": REDIRECT,
+                                    "code_challenge": challenge, "code_challenge_method": "S256", "state": "s1",
+                                    "scope": "lumi", "resource": BASE + "/mcp"})
+    login = r.headers["location"]
+    assert login.startswith(BASE + "/login?request=")
+    rid = parse_qs(urlparse(login).query)["request"][0]
+    r = c.post("/login", data={"request": rid, "key": key})
+    return r, verifier, rid
+
+
+def _token(c, reg, key=KEY):
+    r, verifier, _ = _sign_in(c, reg, key)
+    q = parse_qs(urlparse(r.headers["location"]).query)
+    assert q["state"] == ["s1"]
+    t = c.post("/token", data={"grant_type": "authorization_code", "code": q["code"][0], "redirect_uri": REDIRECT,
+                               "client_id": reg["client_id"], "client_secret": reg["client_secret"],
+                               "code_verifier": verifier, "resource": BASE + "/mcp"})
+    assert t.status_code == 200, t.text
+    return t.json(), q["code"][0], verifier
+
+
+INIT = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}}
+HDRS = {"accept": "application/json, text/event-stream", "content-type": "application/json"}
+
+
+def test_no_token_no_tools(server):
+    c, _, _ = server
+    assert c.post("/mcp", json=INIT, headers=HDRS).status_code == 401
+    assert c.post("/mcp", json=INIT, headers={**HDRS, "authorization": "Bearer made-up"}).status_code == 401
+
+
+def test_owner_signs_in_and_the_app_can_call_lumi(server):
+    c, _, _ = server
+    tok, _, _ = _token(c, _register(c))
+    r = c.post("/mcp", json=INIT, headers={**HDRS, "authorization": f"Bearer {tok['access_token']}"})
+    assert r.status_code == 200 and "gohvio-lumi" in r.text
+
+
+def test_a_wrong_key_gets_no_code_and_locks_after_five(server):
+    c, _, _ = server
+    reg = _register(c)
+    for _ in range(4):
+        r, _, _ = _sign_in(c, reg, "wrong-key-wrong-key-wrong")
+        assert r.status_code == 200 and "not right" in r.text and "location" not in r.headers
+    r, _, _ = _sign_in(c, reg, "wrong-key-wrong-key-wrong")
+    assert "locked" in r.text
+    r, _, _ = _sign_in(c, reg)  # even the right key waits out the lock
+    assert "locked" in r.text and "location" not in r.headers
+
+
+def test_codes_and_sign_in_links_are_single_use(server):
+    c, _, _ = server
+    reg = _register(c)
+    _, code, verifier = _token(c, reg)
+    again = c.post("/token", data={"grant_type": "authorization_code", "code": code, "redirect_uri": REDIRECT,
+                                   "client_id": reg["client_id"], "client_secret": reg["client_secret"],
+                                   "code_verifier": verifier})
+    assert again.status_code == 400
+    r, _, rid = _sign_in(c, reg)
+    assert r.status_code == 302
+    assert c.post("/login", data={"request": rid, "key": KEY}).status_code == 400
+
+
+def test_refresh_tokens_rotate(server):
+    c, _, _ = server
+    reg = _register(c)
+    tok, _, _ = _token(c, reg)
+    form = {"grant_type": "refresh_token", "refresh_token": tok["refresh_token"],
+            "client_id": reg["client_id"], "client_secret": reg["client_secret"]}
+    assert c.post("/token", data=form).status_code == 200
+    assert c.post("/token", data=form).status_code == 400  # the old one is spent
+
+
+def test_apps_must_redirect_over_https(server):
+    c, _, _ = server
+    r = c.post("/register", json={"redirect_uris": ["http://evil.example/cb"], "grant_types": ["authorization_code"],
+                                  "response_types": ["code"]})
+    assert r.status_code == 400
+
+
+def test_tokens_are_saved_hashed_and_survive_a_restart(server, home):
+    c, auth, state = server
+    tok, _, _ = _token(c, _register(c))
+    saved = (state / "oauth.json").read_text()
+    assert tok["access_token"] not in saved and tok["refresh_token"] not in saved
+    assert oct((state / "oauth.json").stat().st_mode)[-3:] == "600"
+    again = online.OwnerAuth(KEY, BASE, state)
+    assert anyio.run(again.load_access_token, tok["access_token"]) is not None
+    rotated = online.OwnerAuth(KEY + "-new", BASE, state)  # a new owner key ends every sign-in
+    assert anyio.run(rotated.load_access_token, tok["access_token"]) is None
+
+
+def test_the_login_page_escapes_the_app_name(server):
+    c, _, _ = server
+    reg = c.post("/register", json={"redirect_uris": [REDIRECT], "client_name": "<script>alert(1)</script>",
+                                    "grant_types": ["authorization_code"], "response_types": ["code"],
+                                    "token_endpoint_auth_method": "client_secret_post"}).json()
+    verifier = secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    login = c.get("/authorize", params={"response_type": "code", "client_id": reg["client_id"], "redirect_uri": REDIRECT,
+                                        "code_challenge": challenge, "code_challenge_method": "S256"}).headers["location"]
+    page = c.get(login.replace(BASE, ""))
+    assert "<script>" not in page.text and "&lt;script&gt;" in page.text
+    assert page.headers["x-frame-options"] == "DENY"
+
+
+def test_a_short_owner_key_or_plain_http_url_is_refused(tmp_path):
+    with pytest.raises(online.OnlineConfigError):
+        online.OwnerAuth("short", BASE, tmp_path)
+    with pytest.raises(online.OnlineConfigError):
+        online.public_url_from_env({"LUMI_PUBLIC_URL": "http://lumi.example.com"}, 8000)
+    assert online.public_url_from_env({"RAILWAY_PUBLIC_DOMAIN": "x.up.railway.app"}, 8000) == "https://x.up.railway.app"
+
+
+def test_health(server):
+    c, _, _ = server
+    assert c.get("/health").text == "ok"

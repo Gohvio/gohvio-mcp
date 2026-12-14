@@ -7,3 +7,6 @@ demo/home/audit/
 # Never commit an installation's own files or credentials
 *.env
 .env*
+
+# Online mode sign-in state (hashed tokens)
+**/.online/

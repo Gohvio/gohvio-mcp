@@ -127,7 +127,7 @@ If the file already has an `mcpServers` section, add only the `"gohvio-lumi": {.
     "args": ["--home", "/path/to/lumi-home"] } } }
 ```
 
-**ChatGPT, Grok and other web apps** connect only to servers on the internet, so they cannot use this local version yet.
+**ChatGPT, Claude on the web and other web apps** connect only to servers on the internet. Run your own Lumi online for them: see [Run Lumi online](#run-lumi-online-for-chatgpt-and-other-web-apps).
 
 ### 6. Ask your first question
 
@@ -138,6 +138,57 @@ Name your files exactly as they are in `data/`:
 > *"Using gohvio-lumi, reconcile ARR between hubspot_deals.csv and salesforce_opportunities.csv and explain the gap."*
 
 On the demo, the first answer is 40 matched, 6 only in HubSpot and 4 only in Salesforce, and the ARR gap is −23,000. Ask about "Qualified pipeline" and Lumi asks you to approve it first: the demo leaves it without an approver on purpose.
+
+## Run Lumi online (for ChatGPT and other web apps)
+
+Web apps such as ChatGPT can only reach an MCP server on the internet. You can run your own Lumi online: it runs on **your** hosting account, reads **your** CRM with **your** read-only token, and only you can connect apps to it. Gohvio runs nothing and receives nothing. What Lumi returns goes to the AI app you connect and its model provider, as it does locally.
+
+Online, Lumi reads your CRM directly (HubSpot or Salesforce). It does not see files on your computer.
+
+These steps use Railway (a few dollars a month). Any host that runs a Dockerfile and gives you an HTTPS address works the same way.
+
+### 1. Make your own copy on GitHub
+
+On this page click **Use this template → Create a new repository**, and make it **Private**. Your rules will live in it.
+
+### 2. Deploy it on Railway
+
+1. In Railway: **New Project → Deploy from GitHub repo**, and pick your copy. Railway builds it from the `Dockerfile`.
+2. **Settings → Networking → Generate Domain.** That is your Lumi's address, for example `https://your-lumi.up.railway.app`.
+3. **Variables:** add `LUMI_OWNER_KEY` with a long random value. It is the password for connecting apps to your Lumi. Make one with:
+
+   ```bash
+   python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+   ```
+
+   Keep it in your password manager. Changing it later signs out every connected app.
+4. **Add a volume** mounted at `/data`, and add the variable `LUMI_STATE_DIR=/data`. Then connected apps stay signed in when Railway redeploys. Without it, you reconnect each app after every deploy.
+5. Redeploy. Opening `https://your-lumi.up.railway.app/health` shows `ok`.
+
+Your first deploy uses the demo installation (made-up data), so you can test it before adding your own rules.
+
+### 3. Connect ChatGPT
+
+1. Go to [chatgpt.com/plugins](https://chatgpt.com/plugins), click **+**, then **Add custom MCP server**. Your ChatGPT plan or workspace must allow custom MCP servers.
+2. **Server URL:** `https://your-lumi.up.railway.app/mcp`. **Authentication:** OAuth.
+3. Confirm the warning and create it. ChatGPT opens your Lumi's sign-in page: enter your owner key.
+4. In a chat, type **@** and pick your Lumi. On the demo, ask the questions from step 6 above.
+
+**Claude (web or desktop):** **Settings → Connectors → Add custom connector**, the same URL, then sign in with your owner key.
+
+### 4. Use your own rules and CRM
+
+1. On your computer, in your copy: `.venv/bin/gohvio-lumi-mcp init --home lumi-home --id mycompany --name "My Company"`, then copy `templates/definitions.yaml` into `lumi-home/business/` and fill it in (step 4 above).
+2. In `lumi-home/sources.yaml`, set `enabled: true` for your CRM and keep `credential: {env: GOHVIO_HUBSPOT_TOKEN}` (or the Salesforce one). **Never commit a token.**
+3. Commit `lumi-home` to your private copy, without a `data/` folder.
+4. In Railway **Variables:** `GOHVIO_HOME=/app/lumi-home`, and your **read-only** CRM token under the name `sources.yaml` gives (for example `GOHVIO_HUBSPOT_TOKEN`). Redeploy.
+
+### Keep it safe
+
+- Anyone with your owner key can connect an app and read what Lumi reads. Use a long random key, and change it if it leaks: every app is signed out.
+- Five wrong keys in a row lock sign-in for 15 minutes.
+- Use a read-only CRM token. Lumi never writes, but a read-only token makes sure of it.
+- Sign-ins are stored on your server only as hashes.
 
 ### Connect HubSpot or Salesforce directly (optional)
 
