@@ -185,3 +185,16 @@ def test_a_non_number_term_with_a_similar_name_is_not_a_lookalike(home, deals):
     p.write_text(yaml.safe_dump(d))
     r = _engine(home).reconcile_metrics("Customer", list(deals), YEAR)
     assert not any("Your business defines" in q for q in r.questions)
+
+
+@pytest.mark.parametrize("name", ["Annual Recurring Revenue", "Annual Recurrng Revenue", "\uff21\uff32\uff32", "\u0410RR"])
+def test_a_plainly_written_lookalike_is_still_asked_about(home, deals, name):
+    """Hulk, round 3: a business entry with only term, definition and approved_by (kind "definition")
+    under another spelling of ARR must still be pointed out, not passed over for the standard."""
+    p = home / "business/definitions.yaml"
+    d = yaml.safe_load(p.read_text())
+    d["terms"] = [t for t in d["terms"] if t["term"] != "ARR"]
+    d["terms"].append({"term": name, "definition": "Our recurring revenue", "approved_by": "CFO"})
+    p.write_text(yaml.safe_dump(d))
+    r = _engine(home).reconcile_metrics("ARR", list(deals), YEAR)
+    assert any(f'Your business defines "{name}"' in q for q in r.questions)

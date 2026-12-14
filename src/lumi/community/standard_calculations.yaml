@@ -23,7 +23,8 @@ terms:
     calculation: Number of deals whose stage is Closed Won, by close date.
     note: >-
       This is Gohvio's standard definition of Customer: it counts won deals, so one account with
-      three won deals counts three times. Businesses define Customer differently; to use your own,
+      three won deals counts three times. Businesses define Customer differently, and there is no
+      single right answer. To use your own,
       add Customer with approved_by to definitions.yaml.
     compute:
       object: deal
