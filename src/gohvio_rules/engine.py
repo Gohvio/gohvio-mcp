@@ -85,10 +85,10 @@ class GohvioEngine:
     def versions(self, terms: Optional[Dict[str, int]] = None) -> Versions:
         core = _CORE_COMMIT_FILE.read_text().strip()[:12] if _CORE_COMMIT_FILE.exists() else "unknown"
         if self._kn is None:
-            return Versions(gohvio_mcp_version=VERSION, community=_community()["release"], core_commit=core,
+            return Versions(gohvio_mcp=VERSION, community=_community()["release"], core_commit=core,
                             business_rules="invalid", terms={})
         k = self._kn
-        return Versions(gohvio_mcp_version=VERSION, community=k.community["release"], core_commit=core,
+        return Versions(gohvio_mcp=VERSION, community=k.community["release"], core_commit=core,
                         business_rules=f"v{k.definitions.version}/{k.guardrails.version}#{k.fingerprint}",
                         terms=terms or {})
 

@@ -36,7 +36,7 @@ class Period(Strict):
 # ---------- outputs ----------
 
 class Versions(BaseModel):
-    gohvio_mcp_version: str
+    gohvio_mcp: str
     community: str
     core_commit: str
     business_rules: str

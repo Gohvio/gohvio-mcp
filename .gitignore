@@ -10,6 +10,9 @@ demo/home/audit/
 
 # Online mode sign-in state (hashed tokens)
 **/.online/
+# Chat guardrails and their approvers' names (old and new folder name)
+**/.gohvio/
+**/.lumi/
 # An online installation kept in your private copy: never its data or audit log
 gohvio-home/data/
 gohvio-home/audit/

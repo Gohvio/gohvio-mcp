@@ -425,8 +425,13 @@ class ChatGuardrails:
         if self.online:
             return ("GOHVIO_MCP_STATE_DIR is not set, so these guardrails are on the server's own disk and are lost at the "
                     "next redeploy. Add a volume and set GOHVIO_MCP_STATE_DIR to its path to keep them.")
-        return ("Saved in this installation's .gohvio folder on this computer. On a hosted server, set GOHVIO_MCP_STATE_DIR "
-                "to a mounted volume, or they are lost at the next redeploy.")
+        note = ""
+        old = self.dir.parent / ".lumi" / FILE_NAME
+        if self.dir.name == ".gohvio" and old.exists():
+            note = (" A .lumi folder from before the rename also holds chat guardrails; they are not used. "
+                    "Move its chat_guardrails.json into .gohvio to use them.")
+        return (f"Saved in this installation's {self.dir.name} folder on this computer. On a hosted server, set "
+                "GOHVIO_MCP_STATE_DIR to a mounted volume, or they are lost at the next redeploy." + note)
 
     def stamp(self) -> Tuple:
         try:
