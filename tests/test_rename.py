@@ -77,6 +77,7 @@ ALLOWED = {
     "src/gohvio_rules/chat_guardrails.py": 5,   # the old .lumi folder, and "lumi" is not a person's name
     "src/gohvio_rules/engine.py": 1,            # comment on the old .lumi folder
     "src/gohvio_connectors/credentials.py": 2,  # the old keychain name, read only
+    "src/gohvio_connectors/base.py": 2,         # version from the old package name until bootstrap is re-run
     "src/gohvio_mcp/online.py": 2,              # sign-in scope and key fingerprint, unchanged so apps stay signed in
     "scripts/online_evidence.py": 1,            # signs in with that scope
     "tests/test_online.py": 1,                  # same
