@@ -11,6 +11,9 @@ demo/home/audit/
 # Online mode sign-in state (hashed tokens)
 **/.online/
 # An online installation kept in your private copy: never its data or audit log
+gohvio-home/data/
+gohvio-home/audit/
+# Same folder under its name from before the rename to Gohvio MCP
 lumi-home/data/
 lumi-home/audit/
 build/

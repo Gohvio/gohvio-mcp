@@ -1,7 +1,7 @@
-"""Online mode: one business runs its own Lumi on a server it controls (Emily, 14 Dec 2026, option A).
+"""Online mode: one business runs its own Gohvio MCP on a server it controls (Emily, 14 Dec 2026, option A).
 
 The server is for one owner. Any MCP app (ChatGPT, Claude, ...) connects with OAuth: the app
-registers itself, the owner signs in once on /login with the owner key (LUMI_OWNER_KEY), and
+registers itself, the owner signs in once on /login with the owner key (GOHVIO_MCP_OWNER_KEY), and
 the app gets a token. Without the owner key nobody gets a token, so nobody can call a tool.
 
 Nothing here sends data anywhere: tokens live in this server's state folder, stored only as
@@ -22,6 +22,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
+from gohvio_rules.settings import setting
+
 import anyio
 from mcp.server.auth.provider import (AccessToken, AuthorizationCode, AuthorizationParams, AuthorizeError,
                                       RefreshToken, RegistrationError, TokenError, construct_redirect_uri)
@@ -30,6 +32,7 @@ from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 
+# Wire values from before the rename to Gohvio MCP. Changing them would sign out every connected app, so they stay.
 SCOPE = "lumi"
 MIN_KEY_LENGTH = 32
 ACCESS_TTL = 3600                 # 1 hour
@@ -68,7 +71,7 @@ class OwnerAuth:
 
     def __init__(self, owner_key: str, public_url: str, state_dir: Path, now=time.time):
         if len(owner_key) < MIN_KEY_LENGTH:
-            raise OnlineConfigError(f"LUMI_OWNER_KEY must be at least {MIN_KEY_LENGTH} characters. "
+            raise OnlineConfigError(f"GOHVIO_MCP_OWNER_KEY must be at least {MIN_KEY_LENGTH} characters. "
                                     "Generate one with: python3 -c \"import secrets; print(secrets.token_urlsafe(32))\"")
         self._key = owner_key.encode()
         self.public_url = public_url.rstrip("/")
@@ -264,15 +267,15 @@ def _page(app: tuple, request_id: str, message: str = "") -> HTMLResponse:
     e = html.escape
     name, site, origin = app
     note = f'<p style="color:#b00020">{e(message)}</p>' if message else ""
-    body = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>Sign in to Lumi</title>
+    body = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>Sign in to Gohvio MCP</title>
 <meta name="viewport" content="width=device-width,initial-scale=1"></head>
 <body style="font-family:system-ui,sans-serif;max-width:28rem;margin:4rem auto;padding:0 1rem">
-<h1 style="font-size:1.4rem">Connect an app to your Lumi</h1>
+<h1 style="font-size:1.4rem">Connect an app to your Gohvio MCP</h1>
 <p>The app calls itself <b>{e(name)}</b>, a name it chose. After you connect, you go back to
-<b>{e(site)}</b>, and that site gets read access to everything your Lumi reads.</p>
+<b>{e(site)}</b>, and that site gets read access to everything your Gohvio MCP reads.</p>
 <p><b>Only continue if you started this yourself, from your AI app just now, and {e(site)} is that app's
 site</b> (for example chatgpt.com or claude.ai). If someone sent you this link, close this page.</p>
-<p>Enter the owner key you set as <code>LUMI_OWNER_KEY</code>. Lumi stays read-only: it never writes to
+<p>Enter the owner key you set as <code>GOHVIO_MCP_OWNER_KEY</code>. Gohvio MCP stays read-only: it never writes to
 your CRM or files.</p>
 {note}<form method="post" action="/login">
 <input type="hidden" name="request" value="{e(request_id)}">
@@ -325,11 +328,11 @@ def settings(public_url: str) -> AuthSettings:
 
 
 def public_url_from_env(env: Dict[str, str], port: int) -> str:
-    url = env.get("LUMI_PUBLIC_URL") or (f"https://{env['RAILWAY_PUBLIC_DOMAIN']}"
+    url = setting("PUBLIC_URL", env) or (f"https://{env['RAILWAY_PUBLIC_DOMAIN']}"
                                           if env.get("RAILWAY_PUBLIC_DOMAIN") else "")
     if not url:
         return f"http://localhost:{port}"
     p = urlparse(url)
     if p.scheme != "https" and p.hostname not in ("localhost", "127.0.0.1"):
-        raise OnlineConfigError("LUMI_PUBLIC_URL must start with https:// (apps send your sign-in to it).")
+        raise OnlineConfigError("GOHVIO_MCP_PUBLIC_URL must start with https:// (apps send your sign-in to it).")
     return url.rstrip("/")

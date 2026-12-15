@@ -10,7 +10,7 @@ who approved it (`approved_by`), the same model as business definitions. A line 
 like an instruction is flagged, kept as data, and never becomes a rule.
 
 Drafts and approvals are saved in one JSON file in the state folder. They survive a
-redeploy only when that folder is a mounted volume (LUMI_STATE_DIR); every answer says so.
+redeploy only when that folder is a mounted volume (GOHVIO_MCP_STATE_DIR); every answer says so.
 Nothing here reads from or writes to a CRM or any other source system.
 """
 from __future__ import annotations
@@ -40,6 +40,7 @@ from gohvio_core.guardrails.rules_engine import RulesEngine
 
 from .knowledge import Rule, has_approver_value
 from .safety import looks_like_instruction
+from .settings import setting
 
 MAX_TEXT = 100_000      # characters accepted in one upload
 MAX_LINES = 500         # lines read from one upload
@@ -77,7 +78,7 @@ def _flat(s: str) -> str:
 
 
 def _field(words: str) -> Optional[str]:
-    """A field written in a sentence, as the canonical column Lumi's records use."""
+    """A field written in a sentence, as the canonical column Gohvio MCP's records use."""
     w = re.sub(r"^(the|a|an|its|their|every|each)\s+", "", words.strip(), flags=re.I)
     w = re.sub(r"\s+(field|value|column|property|of|that is|which is)$", "", w, flags=re.I)
     n = norm_header(w)
@@ -93,7 +94,7 @@ _NOT_A_FIELD = {"or", "and", "that", "which", "no", "not", "in", "of", "minimum"
 
 
 # approved_by from the chat must name a person, not the AI app or a placeholder (Dr Strange, 14 Dec 2026)
-_NOT_A_PERSON = {"claude", "ai", "assistant", "the_assistant", "chatgpt", "gpt", "gemini", "copilot", "lumi", "me",
+_NOT_A_PERSON = {"claude", "ai", "assistant", "the_assistant", "chatgpt", "gpt", "gemini", "copilot", "lumi", "gohvio", "gohvio_mcp", "me",
                  "user", "the_user", "owner", "admin", "unknown", "n_a", "na", "none", "approved", "yes"}
 
 
@@ -156,7 +157,7 @@ def _requirement(field_words: str, rest: str) -> Optional[Dict[str, Any]]:
     sign = {"positive": (">", 0), "negative": ("<", 0)}.get(body.lower())
     if sign:
         return {"column": field, "operator": _NEGATE[sign[0]] if neg else sign[0], "value": sign[1]}
-    if re.match(r"between\b", body, re.I):  # a range is two rules; Lumi does not guess which
+    if re.match(r"between\b", body, re.I):  # a range is two rules; Gohvio MCP does not guess which
         return None
     for pattern, op in _COMPARE:
         m = re.fullmatch(rf"(?:{pattern})\s+(.+)", body, re.I)
@@ -209,7 +210,7 @@ def parse_sentence(line: str) -> Tuple[Optional[Dict[str, Any]], str]:
     if m:
         f = _field(m.group(1))
         if not f or not _plain_value(_value(m.group(2))):
-            return None, "the where/when/if part is not one Lumi reads (one field equal to one value)"
+            return None, "the where/when/if part is not one Gohvio MCP reads (one field equal to one value)"
         scope_extra.append({"column": f, "operator": "equals", "value": _value(m.group(2))})
         clause = clause[:m.start()].strip()
     clause = re.sub(r"^(every|each|all|any)\s+", "", clause, flags=re.I)
@@ -255,7 +256,7 @@ def parse_sentence(line: str) -> Tuple[Optional[Dict[str, Any]], str]:
     if not obj:
         return None, "names no record type (deals, accounts or contacts)"
     if not cond:
-        return None, "the requirement is not one Lumi reads (blank, a number limit, one of a list, equals, contains)"
+        return None, "the requirement is not one Gohvio MCP reads (blank, a number limit, one of a list, equals, contains)"
     rule = {"name": s[:200], "object": obj, "severity": severity, "description": f"Added from chat: {s[:300]}"}
     if scope or scope_extra:
         # Out of scope, or the requirement holds (Xavier, 14 Dec 2026): the requirement is kept as
@@ -341,7 +342,7 @@ def parse(text: str) -> Dict[str, Any]:
         if len(json.dumps(raw, default=str)) > MAX_RULE_BYTES:
             return miss(line, f"longer than {MAX_RULE_BYTES:,} characters as a rule")
         if uploaded_id and str(raw.get("rule_id", "")).startswith("chat_"):
-            return miss(line, "rule_ids starting with chat_ are Lumi's own; use another")
+            return miss(line, "rule_ids starting with chat_ are Gohvio MCP's own; use another")
         if not raw.get("rule_id"):
             raw = {**raw, "rule_id": _rule_id(raw)}
         r, why = _validated(raw)
@@ -393,6 +394,13 @@ def parse(text: str) -> Dict[str, Any]:
 
 
 # ------------------------------------------------------------------ store
+
+def local_state_dir(home: Path) -> Path:
+    """The installation's own state folder: .gohvio, or .lumi when it was made before the rename to Gohvio MCP."""
+    home = Path(home).expanduser()
+    old, new = home / ".lumi", home / ".gohvio"
+    return old if old.is_dir() and not new.exists() else new
+
 class ChatGuardrails:
     """Drafts and approved chat guardrails for one installation, in `<state_dir>/chat_guardrails.json`."""
 
@@ -404,20 +412,20 @@ class ChatGuardrails:
 
     @classmethod
     def from_env(cls, home: Path, env: Dict[str, str], online: bool) -> "ChatGuardrails":
-        state = env.get("LUMI_STATE_DIR")
+        state = setting("STATE_DIR", env)
         if state:
             return cls(Path(state), volume=True, online=online)
-        return cls(Path(home).expanduser() / (".online" if online else ".lumi"), volume=False, online=online)
+        return cls(Path(home).expanduser() / ".online" if online else local_state_dir(home), volume=False, online=online)
 
     def persistence(self) -> str:
         """Where the chat guardrails are kept, and whether they survive a redeploy."""
         if self.volume:
-            return ("Saved in LUMI_STATE_DIR. They survive a redeploy only if that folder is a mounted volume "
+            return ("Saved in GOHVIO_MCP_STATE_DIR. They survive a redeploy only if that folder is a mounted volume "
                     "(Railway: a volume mounted there).")
         if self.online:
-            return ("LUMI_STATE_DIR is not set, so these guardrails are on the server's own disk and are lost at the "
-                    "next redeploy. Add a volume and set LUMI_STATE_DIR to its path to keep them.")
-        return ("Saved in this installation's .lumi folder on this computer. On a hosted server, set LUMI_STATE_DIR "
+            return ("GOHVIO_MCP_STATE_DIR is not set, so these guardrails are on the server's own disk and are lost at the "
+                    "next redeploy. Add a volume and set GOHVIO_MCP_STATE_DIR to its path to keep them.")
+        return ("Saved in this installation's .gohvio folder on this computer. On a hosted server, set GOHVIO_MCP_STATE_DIR "
                 "to a mounted volume, or they are lost at the next redeploy.")
 
     def stamp(self) -> Tuple:
@@ -439,7 +447,7 @@ class ChatGuardrails:
         return out if isinstance(out, list) else []
 
     def approved_rules(self) -> List[Tuple[Rule, str]]:
-        """(rule, approved_by) for approved entries only: the rules Lumi applies. A draft is never
+        """(rule, approved_by) for approved entries only: the rules Gohvio MCP applies. A draft is never
         applied, and neither is an entry that no longer loads."""
         out = []
         for e in self.entries():
@@ -491,7 +499,7 @@ class ChatGuardrails:
                 e = by_id.get(rule.rule_id)
                 if e is None:
                     if len(entries) >= MAX_RULES:
-                        raise ChatGuardrailError(f"Lumi keeps at most {MAX_RULES} chat guardrails.",
+                        raise ChatGuardrailError(f"Gohvio MCP keeps at most {MAX_RULES} chat guardrails.",
                                                  "Remove some with remove_guardrails, or put them in business/guardrails.yaml.")
                     e = {"rule_id": rule.rule_id, "status": "draft", "approved_by": "", "approved_at": None,
                          "added_at": int(self._now()), "from_text": line,

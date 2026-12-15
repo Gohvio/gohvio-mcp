@@ -1,4 +1,4 @@
-# Gohvio Lumi MCP · checks
+# Gohvio MCP · checks
 # Runs on every pull request and every push to main. Checks only: nothing here
 # deploys, publishes or touches any CRM. No secrets are used.
 #   1. Secret scan of the whole git history (gitleaks, pinned).
@@ -42,9 +42,9 @@ jobs:
           fi
           rm -rf /tmp/venv-should-fail
           bash scripts/bootstrap.sh
-          .venv/bin/gohvio-lumi-mcp --help
+          .venv/bin/gohvio-mcp --help
           .venv/bin/python scripts/make_demo.py
-          .venv/bin/python -c 'import gohvio_mcp, lumi, gohvio_connectors'
+          .venv/bin/python -c 'import gohvio_mcp, gohvio_rules, gohvio_connectors'
           rm -rf .venv
 
       - name: Secret scan, full history (gitleaks 8.18.4)
@@ -79,10 +79,10 @@ jobs:
       - name: Record tool-list and call token cost
         run: .venv/bin/python scripts/measure_tokens.py
 
-      - name: Verification skill, every journey (verify-lumi-mcp, pstack method)
+      - name: Verification skill, every journey (verify-gohvio-mcp, pstack method)
         run: |
-          .claude/skills/verify-lumi-mcp/verify.sh doctor
-          .claude/skills/verify-lumi-mcp/verify.sh drive all
+          .claude/skills/verify-gohvio-mcp/verify.sh doctor
+          .claude/skills/verify-gohvio-mcp/verify.sh drive all
 
       - uses: actions/setup-node@v4
         with:

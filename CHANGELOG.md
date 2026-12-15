@@ -2,6 +2,14 @@
 
 ## 0.2.0 (not yet tagged)
 
+**Renamed: Lumi MCP is now Gohvio MCP** (Emily, 14 Dec 2026). The repository is `Gohvio/gohvio-mcp`, the package and command are `gohvio-mcp`, the MCP server is `gohvio-mcp`, and tool replies, the sign-in page and the docs say Gohvio MCP. Nothing you set up stops working:
+- Settings are `GOHVIO_MCP_OWNER_KEY`, `GOHVIO_MCP_PUBLIC_URL`, `GOHVIO_MCP_STATE_DIR`, `GOHVIO_MCP_HTTP` and `GOHVIO_MCP_HOST`. The old `LUMI_*` names still work and print a one-line notice to rename them.
+- The `gohvio-lumi-mcp` command still starts the server until 0.3.
+- Chat guardrails are saved in `.gohvio`; an installation that already has a `.lumi` folder keeps using it.
+- Connected apps stay signed in: the sign-in scope and key fingerprint are unchanged.
+- Results record the version as `versions.gohvio_mcp_version` (was `lumi_mcp`).
+- Code: the `lumi` package is `gohvio_rules`, `LumiEngine` is `GohvioEngine`, and the verify skill is `verify-gohvio-mcp`. `src/gohvio_core` is a mirror of Gohvio's engine and is unchanged.
+
 **Added:**
 - `check_guardrails` checks one to four sources against every approved guardrail (`business/guardrails.yaml` and approved chat guardrails): failing records per rule and source, up to ten record IDs each, rules that could not run (missing columns) and the rules fingerprint. One source is enough, so a business with a single CRM or file can ask where its data breaks its guardrails. Read-only; drafts are never applied.
 - Upload your guardrails in the chat. `add_guardrails` reads pasted rules or a pasted guardrail document in code (fixed sentence patterns, or Gohvio's guardrail YAML; no model) into Gohvio's guardrail format and shows them back as drafts, with the lines it could not read. A line that reads like an instruction is flagged and never becomes a rule. `approve_guardrails` approves drafts with the user's name in `approved_by`; drafts are never applied, and an upload's own `approved_by` is ignored. `remove_guardrails` removes them. Approved chat guardrails and `business/guardrails.yaml` are now checked in `identify_discrepancies` and `reconcile_metrics` (`data.guardrails`: failing records per rule and source, origin, approver, and a line in the summary) and in `investigate_discrepancy`, and they are part of the rules fingerprint every result records. They are saved in `LUMI_STATE_DIR` (or the installation's `.lumi` folder); online without `LUMI_STATE_DIR` every answer warns they are lost at the next redeploy. Nothing is written to a CRM. These three tools are not read-only (they change Lumi's own saved guardrails), so AI apps may ask before running them; the other nine stay read-only.

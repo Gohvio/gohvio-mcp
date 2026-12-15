@@ -1,7 +1,7 @@
 """Three knowledge layers and the precedence between them.
 
 Layer 1 · Community: shipped in this package and versioned with it: reusable
-  methods (src/lumi/community/methods), Gohvio's starter playbooks and catalogs,
+  methods (src/gohvio_rules/community/methods), Gohvio's starter playbooks and catalogs,
   and the sourced ops knowledge base (all from gohvio_core). Changed only by a
   reviewed, tested release; a business adopts it by upgrading.
 Layer 2 · Business: the installing business's own files under <home>/business/:
@@ -62,7 +62,7 @@ class Filter(_Strict):
 
 
 class Compute(_Strict):
-    """How code computes a KPI from canonical records. Without this, Lumi asks."""
+    """How code computes a KPI from canonical records. Without this, Gohvio MCP asks."""
     object: Literal["account", "contact", "deal"]
     aggregate: Literal["sum", "count", "count_distinct"]
     measure: Optional[str] = Field(None, max_length=80)
@@ -102,7 +102,7 @@ class Term(_Strict):
     @field_validator("term")
     @classmethod
     def _plain_name(cls, v: str) -> str:
-        """A term name goes into Lumi's sentences as written, so it may not carry its own quotes,
+        """A term name goes into Gohvio MCP's sentences as written, so it may not carry its own quotes,
         line breaks, or other control or format characters."""
         if '"' in v or any(unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") for ch in v):
             raise ValueError("A term name cannot contain quotes or line breaks.")
@@ -115,8 +115,8 @@ class Term(_Strict):
 
 
 def has_approver_value(value: str) -> bool:
-    """Approved means approved_by is filled in (Emily, 13 Dec 2026: the user decides, Lumi
-    informs). Lumi does not judge who is named; it shows approved_by exactly as written so the
+    """Approved means approved_by is filled in (Emily, 13 Dec 2026: the user decides, Gohvio MCP
+    informs). Gohvio MCP does not judge who is named; it shows approved_by exactly as written so the
     user sees the fact. Blank or invisible-only values, and text that reads like an instruction
     (core safety rule), do not count."""
     if not isinstance(value, str) or looks_like_instruction(value):
@@ -126,7 +126,7 @@ def has_approver_value(value: str) -> bool:
 
 
 def show(value: str) -> str:
-    """A business-written value placed inside one of Lumi's sentences. Whitespace, line breaks
+    """A business-written value placed inside one of Gohvio MCP's sentences. Whitespace, line breaks
     included, is collapsed to single spaces; double quotes become single quotes so the value reads
     cleanly; backslashes and any other control characters are escaped (json). It cannot break out
     of its quotes or start a new line. Structured fields keep the value exactly as written."""
@@ -270,7 +270,7 @@ class Knowledge:
 
     def precedence_conflicts(self) -> List[Dict[str, Any]]:
         """Every place two layers disagree, and which layer won. `winner` is None when the
-        layers are equal: Lumi never picks, the business is asked (`question`)."""
+        layers are equal: Gohvio MCP never picks, the business is asked (`question`)."""
         out: List[Dict[str, Any]] = []
 
         def add(subject: str, layers: List[str], winner: Optional[str], detail: str, question: str = "") -> None:
@@ -407,7 +407,7 @@ class Knowledge:
                 if c["question"] and dict_core.term_key(c["subject"]) == key]
 
     def conflicts(self) -> List[str]:
-        """Questions the business must answer; Lumi never picks one silently."""
+        """Questions the business must answer; Gohvio MCP never picks one silently."""
         return [c["question"] for c in self.precedence_conflicts() if c["question"]] + self.problems
 
     def terms_for_field(self, canonical_field: str) -> List[Term]:

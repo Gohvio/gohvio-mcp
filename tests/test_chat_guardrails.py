@@ -9,9 +9,9 @@ import anyio
 import pytest
 
 from conftest import DATA
-from lumi.chat_guardrails import ChatGuardrails, describe, parse
-from lumi.contracts import Period
-from lumi.engine import LumiEngine
+from gohvio_rules.chat_guardrails import ChatGuardrails, describe, parse
+from gohvio_rules.contracts import Period
+from gohvio_rules.engine import GohvioEngine
 
 DOC = """Revenue guardrails (Finance, v3)
 - Closed Won deals must have an amount of at least 20,000
@@ -28,8 +28,8 @@ def chat(tmp_path: Path) -> ChatGuardrails:
 
 
 @pytest.fixture
-def eng(home: Path, chat: ChatGuardrails) -> LumiEngine:
-    return LumiEngine(home, chat=chat)
+def eng(home: Path, chat: ChatGuardrails) -> GohvioEngine:
+    return GohvioEngine(home, chat=chat)
 
 
 def _chat_rows(result):
@@ -115,7 +115,7 @@ def test_near_miss_wording_reads_as_meant(line, cond):
 
 
 def test_a_yaml_alias_bomb_is_refused_before_anything_is_built(eng, chat):
-    from lumi.chat_guardrails import ChatGuardrailError
+    from gohvio_rules.chat_guardrails import ChatGuardrailError
     bomb = "rules:\n  - {rule_id: a, name: a, object: deal, column: amount, operator: in, value: &a0 [1,1,1,1,1,1,1,1,1,1]}\n" \
         + "".join(f"  - {{rule_id: b{i}, name: b, object: deal, column: amount, operator: in, value: &a{i} [*a{i-1},*a{i-1},*a{i-1},*a{i-1},*a{i-1},*a{i-1},*a{i-1},*a{i-1},*a{i-1},*a{i-1}]}}\n" for i in range(1, 8))
     with pytest.raises(ChatGuardrailError):
@@ -124,7 +124,7 @@ def test_a_yaml_alias_bomb_is_refused_before_anything_is_built(eng, chat):
     assert r.error.code == "INVALID_INPUT" and "aliases" in r.summary and not chat.path.exists()
 
 
-def test_long_lines_big_rules_and_lumis_own_ids_are_refused():
+def test_long_lines_big_rules_and_gohvio_mcps_own_ids_are_refused():
     assert "longer than" in parse("Deals must have an amount above " + "9" * 2000)["not_read"][0]["why"]
     big = "rules:\n  - {rule_id: big, name: b, object: deal, column: amount, operator: in, value: [%s]}\n" % ",".join(["1"] * 4000)
     assert "longer than" in parse(big)["not_read"][0]["why"]
@@ -237,7 +237,7 @@ def test_a_second_approval_never_overwrites_the_first(eng):
 
 def test_failure_counts_are_exact_above_the_engines_row_list_cap(home, chat):
     import pandas as pd
-    from lumi.contracts import SourceRef
+    from gohvio_rules.contracts import SourceRef
     rows = [{"Record ID": i, "Company name": f"C{i}", "Company Domain Name": f"c{i}.example", "Industry": "X",
              "Country/Region": ""} for i in range(6000)]
     rows[0]["Country/Region"] = "US"
@@ -245,7 +245,7 @@ def test_failure_counts_are_exact_above_the_engines_row_list_cap(home, chat):
     path.mkdir(exist_ok=True)
     pd.DataFrame(rows).to_csv(path / "big.csv", index=False)
     (home / "sources.yaml").write_text(f"files:\n  allowed_paths: ['{path}']\n")
-    eng = LumiEngine(home, chat=chat)
+    eng = GohvioEngine(home, chat=chat)
     ids = [g["rule_id"] for g in eng.add_guardrails("Every account must have a country").data["guardrails"]]
     eng.approve_guardrails(ids, "Dana")
     src = SourceRef(system="file", object="account", path=str(path / "big.csv"))
@@ -265,18 +265,18 @@ def test_adding_an_approved_rule_again_keeps_it_approved(eng):
 def test_it_says_where_rules_are_kept_and_when_they_are_lost(home, tmp_path):
     env = {}
     online = ChatGuardrails.from_env(home, env, online=True)
-    assert "lost at the next redeploy" in online.persistence() and "LUMI_STATE_DIR" in online.persistence()
-    vol = ChatGuardrails.from_env(home, {"LUMI_STATE_DIR": str(tmp_path / "v")}, online=True)
+    assert "lost at the next redeploy" in online.persistence() and "GOHVIO_MCP_STATE_DIR" in online.persistence()
+    vol = ChatGuardrails.from_env(home, {"GOHVIO_MCP_STATE_DIR": str(tmp_path / "v")}, online=True)
     assert vol.dir == tmp_path / "v" and "survive a redeploy" in vol.persistence()
-    r = LumiEngine(home, chat=online).add_guardrails("Every account must have a country")
+    r = GohvioEngine(home, chat=online).add_guardrails("Every account must have a country")
     assert "lost at the next redeploy" in r.summary
 
 
 def test_saved_rules_survive_a_restart_on_the_same_state_folder(home, chat, accounts):
-    ids = [g["rule_id"] for g in LumiEngine(home, chat=chat).add_guardrails("Every account must have a country")
+    ids = [g["rule_id"] for g in GohvioEngine(home, chat=chat).add_guardrails("Every account must have a country")
            .data["guardrails"]]
-    LumiEngine(home, chat=chat).approve_guardrails(ids, "Dana")
-    fresh = LumiEngine(home, chat=ChatGuardrails(chat.dir, volume=True, online=True))  # a new process
+    GohvioEngine(home, chat=chat).approve_guardrails(ids, "Dana")
+    fresh = GohvioEngine(home, chat=ChatGuardrails(chat.dir, volume=True, online=True))  # a new process
     assert _chat_rows(fresh.identify_discrepancies(*accounts))
     saved = json.loads(chat.path.read_text())
     assert oct(chat.path.stat().st_mode & 0o777) == "0o600" and saved["entries"][0]["approved_by"] == "Dana"
@@ -289,7 +289,7 @@ def test_nothing_is_written_to_a_source_system(home, chat, accounts):
         calls.append(system)
         raise AssertionError("no connector should be built")
 
-    eng = LumiEngine(home, connector_factory=factory, chat=chat)
+    eng = GohvioEngine(home, connector_factory=factory, chat=chat)
     ids = [g["rule_id"] for g in eng.add_guardrails(DOC).data["guardrails"]]
     eng.approve_guardrails(ids, "Dana")
     eng.remove_guardrails(ids)
@@ -304,7 +304,7 @@ def test_paste_approve_and_apply_over_stdio(home, tmp_path):
     from mcp.client.stdio import StdioServerParameters
     import os
 
-    env = {**os.environ, "LUMI_STATE_DIR": str(tmp_path / "state")}
+    env = {**os.environ, "GOHVIO_MCP_STATE_DIR": str(tmp_path / "state")}
     params = StdioServerParameters(command=sys.executable, args=["-m", "gohvio_mcp", "--home", str(home)], env=env)
     a = {"system": "file", "object": "account", "path": str(DATA / "hubspot_companies.csv")}
     b = {"system": "file", "object": "account", "path": str(DATA / "salesforce_accounts.csv")}

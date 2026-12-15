@@ -36,7 +36,7 @@ class Period(Strict):
 # ---------- outputs ----------
 
 class Versions(BaseModel):
-    lumi_mcp: str
+    gohvio_mcp_version: str
     community: str
     core_commit: str
     business_rules: str
@@ -58,7 +58,7 @@ class DefinitionApplied(BaseModel):
     version: Optional[int] = None
     status: str
     approved: bool = False  # active AND approved_by filled in (business); Gohvio defaults are never "approved"
-    approved_by: str = ""  # exactly as the business wrote it; Lumi does not judge it
+    approved_by: str = ""  # exactly as the business wrote it; Gohvio MCP does not judge it
     layer: Literal["business", "community_default"]
 
 

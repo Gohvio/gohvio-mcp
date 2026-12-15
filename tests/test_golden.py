@@ -1,6 +1,6 @@
 """The demo dataset has planted discrepancies (scripts/make_demo.py). Each must be
 found with the right cause. Never edit the fixture or the expectations to pass."""
-from lumi.contracts import Period, SourceRef, WorkflowInput
+from gohvio_rules.contracts import Period, SourceRef, WorkflowInput
 
 
 def _by(findings, **kw):

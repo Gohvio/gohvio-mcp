@@ -1,4 +1,4 @@
-# Two commits on PR #10's branch (Gohvio/lumi-mcp) hold a made-up test owner key
+# Two commits on PR #10's branch (Gohvio/gohvio-mcp) hold a made-up test owner key
 # in tests/test_online.py, not a secret. Exact fingerprints only, no path or rule
 # allowlist; #10 replaces the value so later commits do not match.
 cea4120dc5853b7ef9e63976f5da3995d86c2386:tests/test_online.py:generic-api-key:16

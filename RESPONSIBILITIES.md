@@ -2,7 +2,7 @@
 
 Each business runs its own installation, on its own machine or in an environment it controls. Gohvio does not host it, see its data, or hold its credentials.
 
-| Responsibility | Gohvio Lumi MCP (this software) | The installing business |
+| Responsibility | Gohvio MCP (this software) | The installing business |
 |---|---|---|
 | Authentication mechanisms | Supports env variables and the OS keychain; refuses credential values in config | Configures access |
 | CRM credentials | Reads them at the point of use; never logs, stores or returns them | Supplies, rotates and revokes them |

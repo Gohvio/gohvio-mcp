@@ -1,6 +1,6 @@
 """Gohvio's standard definitions that describe a number can be calculated (Emily, 13 Dec 2026,
 option 1): a business that has not written its own ARR or Customer gets the number with
-Gohvio's standard definition, and Lumi says so every time. A business entry, approved or
+Gohvio's standard definition, and Gohvio MCP says so every time. A business entry, approved or
 not, still comes first. Expected values are counted from the demo CSVs, not typed in."""
 import csv
 from pathlib import Path
@@ -9,15 +9,15 @@ import pytest
 import yaml
 
 from conftest import DATA
-from lumi.contracts import Period, SourceRef, WorkflowInput
+from gohvio_rules.contracts import Period, SourceRef, WorkflowInput
 
 YEAR = Period(start="2026-01-01", end="2026-12-31")
 LABEL = "Gohvio's standard definition (your definitions have no entry named"
 
 
 def _engine(home):
-    from lumi.engine import LumiEngine
-    return LumiEngine(home)
+    from gohvio_rules.engine import GohvioEngine
+    return GohvioEngine(home)
 
 
 def _drop(home: Path, name: str):
@@ -82,11 +82,11 @@ def test_a_text_only_standard_definition_is_still_not_calculated(engine, deals):
     assert r.status == "needs_clarification" and r.calculations == [] and "has not defined" in r.summary
 
 
-def test_the_dictionary_says_how_lumi_calculates_the_standard_definition(home):
+def test_the_dictionary_says_how_gohvio_mcp_calculates_the_standard_definition(home):
     _drop(home, "ARR")
     r = _engine(home).get_data_dictionary("ARR")
     assert r.status == "ok" and "Using Gohvio's standard definition" in r.summary
-    assert "Lumi calculates it as: Sum of Amount on deals whose stage is Closed Won" in r.summary
+    assert "Gohvio MCP calculates it as: Sum of Amount on deals whose stage is Closed Won" in r.summary
 
 
 def test_a_workflow_can_reconcile_a_standard_definition_and_says_so(home):
@@ -206,7 +206,7 @@ def test_a_plainly_written_lookalike_is_still_asked_about(home, deals, name):
 @pytest.mark.parametrize("name", ["Recurring revenue", "MRR", "Annual Run Rate", "Revenue"])
 def test_recurring_revenue_is_not_taken_for_arr(home, deals, name):
     """Emily, 14 Dec 2026: "recurring revenue could refer to monthly. ARR = annual recurring revenue."
-    These entries are not ARR, so Lumi does not ask about them; it uses the standard, labelled."""
+    These entries are not ARR, so Gohvio MCP does not ask about them; it uses the standard, labelled."""
     p = home / "business/definitions.yaml"
     d = yaml.safe_load(p.read_text())
     d["terms"] = [t for t in d["terms"] if t["term"] != "ARR"]
@@ -309,7 +309,7 @@ def test_every_tool_skips_an_alias_entry_the_business_removed(home, deals, statu
 
 
 def test_a_not_applicable_arr_alias_is_asked_about_not_overridden(home, deals):
-    """Hulk, 14 Dec 2026: the business marked "Annual Recurring Revenue" not_applicable; Lumi must ask,
+    """Hulk, 14 Dec 2026: the business marked "Annual Recurring Revenue" not_applicable; Gohvio MCP must ask,
     not silently calculate Gohvio's standard ARR."""
     p = home / "business/definitions.yaml"
     d = yaml.safe_load(p.read_text())

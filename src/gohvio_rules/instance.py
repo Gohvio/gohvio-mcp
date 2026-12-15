@@ -88,7 +88,7 @@ class Instance:
         self.home = home.expanduser().resolve()
         if not (self.home / "instance.yaml").exists():
             raise InstanceError(f"No installation at {self.home}.",
-                                "Run: gohvio-lumi-mcp init --home <folder> --id <your-business-id>")
+                                "Run: gohvio-mcp init --home <folder> --id <your-business-id>")
         try:
             self.cfg = InstanceCfg.model_validate(_yaml(self.home / "instance.yaml"))
             self.sources = SourcesCfg.model_validate(_yaml(self.home / "sources.yaml"))

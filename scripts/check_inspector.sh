@@ -7,7 +7,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${1:-$ROOT/evidence/inspector}"
 mkdir -p "$OUT"
 INSPECTOR="@modelcontextprotocol/inspector@2.17.0"   # pinned; bump deliberately
-SERVER="$ROOT/.venv/bin/gohvio-lumi-mcp"
+SERVER="$ROOT/.venv/bin/gohvio-mcp"
 HOME_DIR="$ROOT/demo/home"
 DATA="$ROOT/demo/data"
 run() { npx -y "$INSPECTOR" --cli "$SERVER" --home "$HOME_DIR" "$@" 2>>"$OUT/stderr.log"; }
@@ -28,7 +28,7 @@ import json, sys
 from pathlib import Path
 out = Path(sys.argv[1])
 tools = json.loads((out / "tools.json").read_text())["tools"]
-rules = {"add_guardrails", "approve_guardrails", "remove_guardrails"}  # change only Lumi's own chat guardrails
+rules = {"add_guardrails", "approve_guardrails", "remove_guardrails"}  # change only Gohvio MCP's own chat guardrails
 assert len(tools) == 12 and {t["name"] for t in tools if not t["annotations"]["readOnlyHint"]} == rules, "tools"
 assert len(json.loads((out / "prompts.json").read_text())["prompts"]) == 8, "prompts"
 ident = json.loads((out / "identify.json").read_text())["structuredContent"]

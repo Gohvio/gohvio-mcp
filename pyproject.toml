@@ -3,9 +3,9 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "gohvio-lumi-mcp"
+name = "gohvio-mcp"
 version = "0.2.0"
-description = "Open-source, client-agnostic MCP server: Gohvio's business context, deterministic checks and Lumi's investigation method for your own CRM data."
+description = "Open-source, client-agnostic MCP server: Gohvio's business context, deterministic checks and investigation method for your own CRM data."
 readme = "README.md"
 # SPDX license expression (PEP 639). Current setuptools rejects a
 # `License ::` classifier next to this field, so the expression is the metadata.
@@ -29,6 +29,8 @@ dependencies = [
 dev = ["pytest>=8", "tiktoken>=0.8"]
 
 [project.scripts]
+gohvio-mcp = "gohvio_mcp.__main__:main"
+# The command before the rename to Gohvio MCP, so existing setups keep starting. Remove after 0.3.
 gohvio-lumi-mcp = "gohvio_mcp.__main__:main"
 
 [tool.setuptools.packages.find]

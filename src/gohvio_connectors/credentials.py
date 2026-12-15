@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 from typing import Dict, Optional
 
-KEYRING_SERVICE = "gohvio-lumi-mcp"
+KEYRING_SERVICE = "gohvio-mcp"
 
 
 def _keyring_get(instance: str, account: str) -> Optional[str]:

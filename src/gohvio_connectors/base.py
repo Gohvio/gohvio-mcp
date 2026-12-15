@@ -30,7 +30,7 @@ HTTP_TIMEOUT_S = 30.0
 
 
 try:
-    VERSION = _pkg_version("gohvio-lumi-mcp")
+    VERSION = _pkg_version("gohvio-mcp")
 except PackageNotFoundError:  # running from a source tree without an install
     VERSION = "dev"
 
@@ -45,7 +45,7 @@ class ConnectorError(Exception):
 class WriteBlocked(ConnectorError):
     def __init__(self, method: str, path: str):
         super().__init__("WRITE_BLOCKED", f"Refused {method} {path}: this server is read-only.",
-                         f"Nothing was sent. Gohvio Lumi MCP {VERSION} never writes to source systems.")
+                         f"Nothing was sent. Gohvio MCP {VERSION} never writes to source systems.")
 
 
 @dataclass
@@ -80,7 +80,7 @@ class ReadOnlyHttp:
         self._client = httpx.Client(base_url=base_url, timeout=HTTP_TIMEOUT_S, transport=transport,
                                     headers={"Authorization": f"Bearer {token}",
                                              "Accept": "application/json",
-                                             "User-Agent": f"gohvio-lumi-mcp/{VERSION}"})
+                                             "User-Agent": f"gohvio-mcp/{VERSION}"})
 
     def get(self, path: str, params: Optional[Dict[str, Any]] = None) -> Any:
         return self._send("GET", path, params=params)

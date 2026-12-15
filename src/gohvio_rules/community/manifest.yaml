@@ -3,8 +3,8 @@
 release: "2026.12.2"
 license: Apache-2.0
 contents:
-  methods: src/lumi/community/methods/*.yaml
-  standard_calculations: src/lumi/community/standard_calculations.yaml
+  methods: src/gohvio_rules/community/methods/*.yaml
+  standard_calculations: src/gohvio_rules/community/standard_calculations.yaml
   starter_playbooks: gohvio_core/guardrails/department_playbooks.py (Gohvio, mirrored)
   catalogs: gohvio_core/guardrails/catalog-*.yaml (Gohvio, mirrored)
   ops_knowledge: gohvio_core/knowledge/ops_knowledge.yaml (sourced, quotes of 15 words or fewer)

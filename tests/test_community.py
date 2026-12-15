@@ -4,7 +4,7 @@ from pathlib import Path
 
 import yaml
 
-METHODS = Path(__file__).resolve().parent.parent / "src" / "lumi" / "community" / "methods"
+METHODS = Path(__file__).resolve().parent.parent / "src" / "gohvio_rules" / "community" / "methods"
 RESERVED = {"term", "terms", "definition", "definitions", "compute", "system_of_record"}
 
 
