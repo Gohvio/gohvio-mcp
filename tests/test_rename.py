@@ -3,6 +3,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from gohvio_rules import settings
 from gohvio_rules.chat_guardrails import ChatGuardrails, local_state_dir
 from gohvio_mcp import online
@@ -95,3 +97,15 @@ def test_no_lumi_left_outside_the_core_mirror_except_the_named_exceptions():
     found = dict(line.rsplit(":", 1) for line in proc.stdout.split())
     extra = {f: int(n) for f, n in found.items() if int(n) > ALLOWED.get(f, 0)}
     assert not extra, extra
+
+
+@pytest.mark.parametrize("name", ["GOHVIO_MCP_OWNER_KEY", "LUMI_OWNER_KEY"])
+def test_a_weak_owner_key_stops_the_server_under_either_setting_name(home, tmp_path, monkeypatch, capsys, name):
+    from gohvio_mcp.__main__ import main
+    for var in ("GOHVIO_MCP_OWNER_KEY", "LUMI_OWNER_KEY", "GOHVIO_MCP_PUBLIC_URL", "LUMI_PUBLIC_URL",
+                "RAILWAY_PUBLIC_DOMAIN"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("GOHVIO_MCP_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv(name, "a" * 32)
+    assert main(["--home", str(home), "--http"]) == 1
+    assert "secrets.token_urlsafe(32)" in capsys.readouterr().err

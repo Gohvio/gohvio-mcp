@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.1 (not yet tagged)
+
+**Online sign-in is harder to misuse** (Hulk's review, 15 Dec 2026). Local (stdio) use is unchanged.
+
+- Apps can only send you back to `chatgpt.com`, `claude.ai`, `localhost`, `127.0.0.1` or `::1` after sign-in. Before, any https site could register, so a link from a stranger could end with their site reading your data once you entered your key. An app on any other site is now refused when it registers (400).
+- To connect an AI app on another site, set `GOHVIO_MCP_REDIRECT_HOSTS` to its exact hostnames, separated by commas (no wildcards, no `https://`). A value that is not a plain hostname stops the server with a message.
+- The owner key must be at least 32 characters with at least 16 different characters. A key like `aaaa...` was accepted before; now the server will not start and shows how to make a good one.
+
+**If you already run Gohvio MCP online:**
+- If the server does not start after upgrading, your owner key is too weak. Make a new one with `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`, set it as `GOHVIO_MCP_OWNER_KEY` and redeploy. Every app is signed out, so connect each one again.
+- ChatGPT and Claude keep working. An app connected from any other site stops signing in until you add its hostname to `GOHVIO_MCP_REDIRECT_HOSTS`.
+
 ## 0.2.0 (not yet tagged)
 
 **Renamed: Lumi MCP is now Gohvio MCP** (Emily, 14 Dec 2026). The repository is `Gohvio/gohvio-mcp`, the package and command are `gohvio-mcp`, the MCP server is `gohvio-mcp`, and tool replies, the sign-in page and the docs say Gohvio MCP. Nothing you set up stops working:

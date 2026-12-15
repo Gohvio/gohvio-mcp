@@ -287,7 +287,7 @@ def test_server_version_matches_the_package():
     import re
     from gohvio_rules.engine import VERSION
     toml = (Path(__file__).resolve().parent.parent / "pyproject.toml").read_text()
-    assert VERSION == re.search(r'^version = "([^"]+)"', toml, re.M).group(1) == "0.2.0"
+    assert VERSION == re.search(r'^version = "([^"]+)"', toml, re.M).group(1) == "0.2.1"
 
 
 # ---- review round on #4: placeholders, declined terms, wording ----

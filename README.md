@@ -180,7 +180,7 @@ On this page click **Use this template → Create a new repository**, and make i
 
 1. In Railway: **New Project → Deploy from GitHub repo**, and pick your copy. Railway builds it from the `Dockerfile`.
 2. **Settings → Networking → Generate Domain.** That is your Gohvio MCP server's address, for example `https://your-gohvio-mcp.up.railway.app`.
-3. **Variables:** add `GOHVIO_MCP_OWNER_KEY` with a long random value. It is the password for connecting apps to your Gohvio MCP server. Make one with:
+3. **Variables:** add `GOHVIO_MCP_OWNER_KEY` with a long random value (at least 32 characters, at least 16 of them different; the server will not start with a weaker one). It is the password for connecting apps to your Gohvio MCP server. Make one with:
 
    ```bash
    python3 -c "import secrets; print(secrets.token_urlsafe(32))"
@@ -212,7 +212,8 @@ Your first deploy uses the demo installation (made-up data), so you can test it 
 
 - Anyone with your owner key can connect an app and read what Gohvio MCP reads. Use a long random key, and change it if it leaks: every app is signed out.
 - The sign-in page names the site you go back to after connecting. Only enter your key if you started the connection yourself, from your AI app, and that site is the app's own (chatgpt.com, claude.ai). Never enter it from a link someone sent you.
-- Your owner key must be at least 32 characters. Three wrong keys end that sign-in; start again from your AI app.
+- Apps can only send you back to these sites after sign-in: `chatgpt.com`, `claude.ai`, `localhost`, `127.0.0.1`, `::1`. Any other app is refused when it registers. To connect an AI app on another site, add its exact hostname to the variable `GOHVIO_MCP_REDIRECT_HOSTS` (comma-separated, no wildcards), for example `GOHVIO_MCP_REDIRECT_HOSTS=app.example.com`, and redeploy. Removing a host stops apps on it from signing in.
+- Your owner key must be at least 32 characters with at least 16 different characters, or the server will not start. Three wrong keys end that sign-in; start again from your AI app.
 - Use a read-only CRM token. Gohvio MCP never writes, but a read-only token makes sure of it.
 - Sign-ins are stored on your server only as hashes.
 - Gohvio MCP's audit log (`audit/` in your installation) lives on the server's disk. Railway resets it on each deploy unless the installation folder is on the volume.
