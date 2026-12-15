@@ -17,15 +17,15 @@ class Strict(BaseModel):
 # ---------- inputs ----------
 
 class SourceRef(Strict):
-    """One side of a comparison: a connected system, a file, or records handed in."""
+    """A connected system, a file, or records handed in."""
     system: Literal["hubspot", "salesforce", "file", "records"]
     object: CanonicalObject
     path: Optional[str] = Field(None, max_length=1024, description="file sources only")
     records: Optional[List[Dict[str, Any]]] = Field(None, max_length=10_000,
                                                      description="records sources only: rows read from another system")
     label: Optional[str] = Field(None, max_length=40, pattern=r"^[A-Za-z0-9_-]+$",
-                                 description="file/records sources: the system the data came from, e.g. 'salesforce' "
-                                             "or 'netsuite'. Detected from headers when omitted.")
+                                 description="file/records sources: the system the data came from, e.g. 'netsuite'; "
+                                             "detected from headers when omitted.")
 
 
 class Period(Strict):

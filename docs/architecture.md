@@ -23,7 +23,7 @@ Mirroring: `scripts/sync_core.py` copies an explicit file list at a pinned commi
 ```
 transport      MCP stdio (official Python SDK, protocol 2025-11-25 and 2026-07-28)
 interface      src/gohvio_mcp      tools, resources, prompts; no business logic
-intelligence   src/lumi            knowledge layers, precedence, the eight operations, audit
+intelligence   src/lumi            knowledge layers, precedence, the operations, audit
 engine         src/gohvio_core     Gohvio's deterministic engine (mirror)
 connectors     src/gohvio_connectors  HubSpot, Salesforce, files, handed-in records (read only)
 installation   <home>/             one per business: instance, sources, business rules, audit
@@ -45,7 +45,7 @@ See [SECURITY.md](../SECURITY.md) and [RESPONSIBILITIES.md](../RESPONSIBILITIES.
 
 ## 5. MCP specifications
 
-**Tools.** The eight analysis tools are annotated `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`. `add_guardrails`, `approve_guardrails` and `remove_guardrails` are `readOnlyHint: false`, `openWorldHint: false`: they change only Lumi's own chat guardrails (`src/lumi/chat_guardrails.py`), never a source system. Each returns the `Result` envelope as structured content. The text content is the summary, not a second copy of that JSON. `outputSchema` names the envelope once per tool; it does not repeat every nested model. `scripts/measure_tokens.py` fails if the tool list or a typical call grows sharply.
+**Tools.** The nine analysis tools (`check_guardrails` included) are annotated `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`. `add_guardrails`, `approve_guardrails` and `remove_guardrails` are `readOnlyHint: false`, `openWorldHint: false`: they change only Lumi's own chat guardrails (`src/lumi/chat_guardrails.py`), never a source system. Each returns the `Result` envelope as structured content. The text content is the summary, not a second copy of that JSON. `outputSchema` names the envelope once per tool; it does not repeat every nested model. `scripts/measure_tokens.py` fails if the tool list or a typical call grows sharply.
 
 | Tool | Input | Notes |
 |---|---|---|

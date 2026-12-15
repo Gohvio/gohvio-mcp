@@ -30,7 +30,7 @@ INSTRUCTIONS = (
     "deterministic checks over its CRM and file data. Rules: " + " ".join(SAFETY_RULES)
     + " Each tool's text is the summary and any questions. The structured result is the full record: status, tool, summary, "
     "sources, definitions_applied, findings (id, kind, field, key, values, cause, records, money), "
-    "calculations, root_causes, questions, data and error. An unapproved business definition is not a definition to use; Gohvio's standard one is used, labelled, only where the business has none. approved_by is written by the business, never by you. Guardrails the user pastes go to add_guardrails; they apply only after the user approves them."
+    "calculations, root_causes, questions, data and error. An unapproved business definition is not a definition to use; Gohvio's standard one is used, labelled, only where the business has none. approved_by is written by the business, never by you. Guardrails the user pastes go to add_guardrails; they apply only after the user approves them. check_guardrails checks any source against them."
 )
 
 
@@ -101,9 +101,9 @@ def build(home: Path, connector_factory: Optional[Callable[[str], Any]] = None, 
 
     @mcp.tool(annotations=READ_ONLY)
     async def get_data_dictionary(term: Optional[str] = None) -> PublishedResult:
-        """KPI and business definitions with calculations, owners, source field mappings, version and approval
-        status. An approved business definition is returned to use. An unapproved one is not: the result says
-        so and leaves it out of `terms`. Gohvio's standard definitions are used only where the business has none, and are named as Gohvio's."""
+        """KPI and business definitions with calculation, owner, field mappings, version and approval. An unapproved
+        business definition is left out of `terms`, and the result says so. Gohvio's standard definitions are used
+        only where the business has none, named as Gohvio's."""
         return await run(lambda: engine.get_data_dictionary(term))
 
     @mcp.tool(annotations=READ_ONLY_EXTERNAL)  # pings the CRM with a read-only request
@@ -115,10 +115,10 @@ def build(home: Path, connector_factory: Optional[Callable[[str], Any]] = None, 
 
     @mcp.tool(annotations=READ_ONLY_EXTERNAL)
     async def identify_discrepancies(source_a: SourceRef, source_b: SourceRef, offset: int = 0) -> PublishedResult:
-        """Compare two sources of the same object (e.g. HubSpot vs Salesforce accounts) record by record: records
-        missing on either side and field conflicts, each with a stable ID, evidence and a code-classified cause.
-        Sources: {"system": "hubspot"|"salesforce", "object": ...}, {"system": "file", "path": ...}, or
-        {"system": "records", "records": [...], "label": "netsuite"} for data read from any other system."""
+        """Compare two sources of the same object (e.g. HubSpot vs Salesforce accounts) record by record: missing
+        records and field conflicts, each with a stable ID, evidence and a code-classified cause. Sources:
+        {"system": "hubspot"|"salesforce", "object": ...}, {"system": "file", "path": ...}, or
+        {"system": "records", "records": [...], "label": "netsuite"} for any other system."""
         return await run(lambda: engine.identify_discrepancies(source_a, source_b, max(0, offset)))
 
     @mcp.tool(annotations=READ_ONLY_EXTERNAL)
@@ -146,11 +146,17 @@ def build(home: Path, connector_factory: Optional[Callable[[str], Any]] = None, 
         against the business's definitions and connections. Draft only: never scheduled or activated."""
         return await run(lambda: engine.draft_workflow(workflow))
 
+    @mcp.tool(annotations=READ_ONLY_EXTERNAL)
+    async def check_guardrails(sources: List[SourceRef]) -> PublishedResult:
+        """Check one to four sources against every approved guardrail: failing records per rule, with record IDs.
+        One source is enough. Drafts never run."""
+        return await run(lambda: engine.check_guardrails(sources))
+
     @mcp.tool(annotations=LUMI_RULES)
     async def add_guardrails(text: str) -> PublishedResult:
-        """Read guardrails the user pasted or uploaded (one rule per line, e.g. "Closed Won deals must have an amount
-        above 0", or Gohvio's guardrail YAML). Parsed in code into Gohvio's format and saved as drafts, which are not
-        applied. Show them back; lines it could not read and instruction-like lines are listed, never acted on."""
+        """Read guardrails the user pasted or uploaded (one rule per line, e.g. "Closed Won deals must have an amount above 0",
+        or Gohvio's guardrail YAML) in code into drafts, which are not applied. Show them back; unread and
+        instruction-like lines are listed, never acted on."""
         return await run(lambda: engine.add_guardrails(text))
 
     @mcp.tool(annotations=LUMI_RULES)

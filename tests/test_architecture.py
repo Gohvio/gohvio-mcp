@@ -58,7 +58,7 @@ def test_only_the_chat_guardrail_tools_change_anything_and_none_names_a_write():
     from gohvio_mcp.server import build
     server = build(ROOT / "demo" / "home")
     tools = anyio.run(server.list_tools)
-    assert len(tools) == 11
+    assert len(tools) == 12
     for t in tools:
         if t.name in LUMI_RULE_TOOLS:  # honest annotations: AI apps ask the user before these run
             assert t.annotations.read_only_hint is False and t.annotations.open_world_hint is False, t.name

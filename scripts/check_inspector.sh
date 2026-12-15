@@ -29,7 +29,7 @@ from pathlib import Path
 out = Path(sys.argv[1])
 tools = json.loads((out / "tools.json").read_text())["tools"]
 rules = {"add_guardrails", "approve_guardrails", "remove_guardrails"}  # change only Lumi's own chat guardrails
-assert len(tools) == 11 and {t["name"] for t in tools if not t["annotations"]["readOnlyHint"]} == rules, "tools"
+assert len(tools) == 12 and {t["name"] for t in tools if not t["annotations"]["readOnlyHint"]} == rules, "tools"
 assert len(json.loads((out / "prompts.json").read_text())["prompts"]) == 8, "prompts"
 ident = json.loads((out / "identify.json").read_text())["structuredContent"]
 assert ident["status"] == "ok" and ident["certainty"]["matched_records"] == 40, ident["summary"]
