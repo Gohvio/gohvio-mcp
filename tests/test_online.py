@@ -301,9 +301,17 @@ def test_an_app_whose_host_is_no_longer_allowed_cannot_sign_in(home, tmp_path):
 
 
 def test_eight_different_characters_is_the_line(tmp_path):
-    online.OwnerAuth("abcdefgh" * 4, BASE, tmp_path / "ok")  # 32 characters, 8 different: accepted
+    online.OwnerAuth("abcdefgh" * 3 + "hgfedcba", BASE, tmp_path / "ok")  # 32 characters, 8 different: accepted
     with pytest.raises(online.OnlineConfigError):
         online.OwnerAuth("abcdefg" * 5, BASE, tmp_path / "no")  # 35 characters, 7 different: refused
+
+
+@pytest.mark.parametrize("weak", ["12345678" * 4, "qwertyui" * 4, "Password1!" * 4, "abcdefgh" * 4])
+def test_a_shorter_key_repeated_is_refused(tmp_path, weak):
+    """Hulk, Xavier, Dr Strange: 8 different characters said four times is still a short key."""
+    with pytest.raises(online.OnlineConfigError) as e:
+        online.OwnerAuth(weak, BASE, tmp_path)
+    assert "repeated" in str(e.value) and "secrets.token_urlsafe(32)" in str(e.value)
 
 
 def test_a_refused_app_is_named_in_the_log_for_the_owner(home, tmp_path, caplog):
@@ -322,8 +330,25 @@ def test_a_refused_app_is_named_in_the_log_for_the_owner(home, tmp_path, caplog)
     assert "c-secret-id" not in line
 
 
+def test_a_refused_app_is_logged_once_per_process(home, tmp_path, caplog):
+    """Xavier, Dr Strange: every request from a refused app used to log the same warning again."""
+    state = tmp_path / "state"
+    allowed = online.redirect_hosts({online.REDIRECT_HOSTS_SETTING: "app.example.org"})
+    auth = online.OwnerAuth(KEY, BASE, state, allowed_hosts=allowed)
+    from mcp.shared.auth import OAuthClientInformationFull
+    for cid in ("c1", "c2"):
+        anyio.run(auth.register_client, OAuthClientInformationFull(
+            client_id=cid, redirect_uris=["https://app.example.org/cb"], grant_types=["authorization_code"],
+            response_types=["code"], token_endpoint_auth_method="none"))
+    restarted = online.OwnerAuth(KEY, BASE, state)
+    with caplog.at_level("WARNING", logger="gohvio_mcp.online"):
+        for cid in ("c1", "c1", "c1", "c2", "c2"):
+            assert anyio.run(restarted.get_client, cid) is None
+    assert len(caplog.records) == 2  # one line per app
+
+
 def test_a_token_stops_working_when_its_app_is_no_longer_allowed(home, tmp_path):
-    """Hulk 1: removing a host ends the app's access at once, not when its token expires."""
+    """Hulk 1: while its host is removed, the app's token stops working, not only when it expires."""
     state = tmp_path / "state"
     allowed = online.redirect_hosts({online.REDIRECT_HOSTS_SETTING: "app.example.org"})
     auth = online.OwnerAuth(KEY, BASE, state, allowed_hosts=allowed)
@@ -334,6 +359,25 @@ def test_a_token_stops_working_when_its_app_is_no_longer_allowed(home, tmp_path)
     tok = auth._issue("c1", ["x"])
     assert anyio.run(auth.load_access_token, tok.access_token) is not None
     assert anyio.run(online.OwnerAuth(KEY, BASE, state).load_access_token, tok.access_token) is None
+
+
+def test_a_refresh_token_stops_working_when_its_app_is_no_longer_allowed(home, tmp_path):
+    """Xavier: a refused app cannot trade its refresh token for a new access token."""
+    state = tmp_path / "state"
+    allowed = online.redirect_hosts({online.REDIRECT_HOSTS_SETTING: "app.example.org"})
+    auth = online.OwnerAuth(KEY, BASE, state, allowed_hosts=allowed)
+    with TestClient(build(home, owner_auth=auth).streamable_http_app(), base_url=BASE, follow_redirects=False) as c:
+        reg = c.post("/register", json={"redirect_uris": ["https://app.example.org/cb"],
+                                        "grant_types": ["authorization_code", "refresh_token"],
+                                        "response_types": ["code"], "token_endpoint_auth_method": "client_secret_post"})
+        reg = reg.json()
+    tok = auth._issue(reg["client_id"], ["x"])
+    form = {"grant_type": "refresh_token", "refresh_token": tok.refresh_token,
+            "client_id": reg["client_id"], "client_secret": reg["client_secret"]}
+    auth = online.OwnerAuth(KEY, BASE, state)  # restarted without the setting
+    with TestClient(build(home, owner_auth=auth).streamable_http_app(), base_url=BASE, follow_redirects=False) as c:
+        r = c.post("/token", data=form)
+    assert r.status_code in (400, 401) and "access_token" not in r.text
 
 
 @pytest.mark.parametrize("uri", ["https://chatgpt.com/cb#frag", "https://claude.ai/cb#"])

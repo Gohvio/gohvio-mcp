@@ -101,10 +101,11 @@ class OwnerAuth:
 
     def __init__(self, owner_key: str, public_url: str, state_dir: Path, now=time.time,
                  allowed_hosts: Optional[frozenset] = None):
-        if len(owner_key) < MIN_KEY_LENGTH or len(set(owner_key)) < MIN_KEY_DISTINCT:
+        repeated = owner_key in (owner_key + owner_key)[1:-1]  # "12345678" * 4: a shorter key said again
+        if len(owner_key) < MIN_KEY_LENGTH or len(set(owner_key)) < MIN_KEY_DISTINCT or repeated:
             raise OnlineConfigError(f"GOHVIO_MCP_OWNER_KEY must be at least {MIN_KEY_LENGTH} characters with at least "
-                                    f"{MIN_KEY_DISTINCT} different characters, so it cannot be guessed. "
-                                    f"Generate one with: {GENERATE_KEY}")
+                                    f"{MIN_KEY_DISTINCT} different characters, and not a shorter piece repeated, so it "
+                                    f"cannot be guessed. Generate one with: {GENERATE_KEY}")
         self.allowed_hosts = redirect_hosts() if allowed_hosts is None else allowed_hosts
         self._key = owner_key.encode()
         self.public_url = public_url.rstrip("/")
@@ -116,6 +117,7 @@ class OwnerAuth:
         os.chmod(state_dir, 0o700)
         self._pending: Dict[str, Dict[str, Any]] = {}
         self._codes: Dict[str, AuthorizationCode] = {}
+        self._warned: set = set()  # refused apps already named in the log by this process
         self._state = self._load()
 
     # --- saved state -------------------------------------------------------------------------
@@ -152,6 +154,9 @@ class OwnerAuth:
         # An app registered before its host was allowed (or after the owner removed it) cannot sign in.
         refused = [str(u) for u in raw.get("redirect_uris") or [] if not _safe_redirect(str(u), self.allowed_hosts)]
         if refused:
+            if client_id in self._warned:
+                return None
+            self._warned.add(client_id)
             try:
                 host = urlparse(refused[0]).hostname or refused[0]
             except ValueError:
