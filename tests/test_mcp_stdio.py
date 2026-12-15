@@ -1,6 +1,6 @@
 """Client 1: the official MCP Python SDK client, over a real stdio subprocess.
 (Client 2, the MCP Inspector CLI on the TypeScript SDK, runs in
-scripts/check_inspector.sh and the verify-lumi-mcp skill.)"""
+scripts/check_inspector.sh and the verify-gohvio-mcp skill.)"""
 import sys
 from pathlib import Path
 

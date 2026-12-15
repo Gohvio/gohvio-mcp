@@ -1,8 +1,8 @@
-# Layer 1 · Community release. How Lumi calculates the Gohvio standard definitions that
+# Layer 1 · Community release. How Gohvio MCP calculates the Gohvio standard definitions that
 # describe a number (Emily, 13 Dec 2026: a business that has not written its own definition
 # may use Gohvio's standard one). Used only when the business has NO entry for the term;
 # a business entry, approved or not, always comes first. Every answer that uses one says so.
-# Field names are Lumi's canonical names (amount, stage, close_date), mapped from CRM headers.
+# Field names are Gohvio MCP's canonical names (amount, stage, close_date), mapped from CRM headers.
 terms:
   ARR:
     # Emily, 14 Dec 2026: specific. "Recurring revenue" could be monthly, so it is not an alias.

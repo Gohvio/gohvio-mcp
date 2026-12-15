@@ -29,10 +29,17 @@ MAX_RECORDS = 10_000
 HTTP_TIMEOUT_S = 30.0
 
 
-try:
-    VERSION = _pkg_version("gohvio-lumi-mcp")
-except PackageNotFoundError:  # running from a source tree without an install
-    VERSION = "dev"
+def _installed_version() -> str:
+    # "gohvio-lumi-mcp" was the package name before the rename: an install that has not re-run bootstrap.
+    for name in ("gohvio-mcp", "gohvio-lumi-mcp"):
+        try:
+            return _pkg_version(name)
+        except PackageNotFoundError:
+            continue
+    return "dev"  # running from a source tree without an install
+
+
+VERSION = _installed_version()
 
 class ConnectorError(Exception):
     """A failure the user can act on. `code` is one of the Result error codes."""
@@ -45,7 +52,7 @@ class ConnectorError(Exception):
 class WriteBlocked(ConnectorError):
     def __init__(self, method: str, path: str):
         super().__init__("WRITE_BLOCKED", f"Refused {method} {path}: this server is read-only.",
-                         f"Nothing was sent. Gohvio Lumi MCP {VERSION} never writes to source systems.")
+                         f"Nothing was sent. Gohvio MCP {VERSION} never writes to source systems.")
 
 
 @dataclass
@@ -80,7 +87,7 @@ class ReadOnlyHttp:
         self._client = httpx.Client(base_url=base_url, timeout=HTTP_TIMEOUT_S, transport=transport,
                                     headers={"Authorization": f"Bearer {token}",
                                              "Accept": "application/json",
-                                             "User-Agent": f"gohvio-lumi-mcp/{VERSION}"})
+                                             "User-Agent": f"gohvio-mcp/{VERSION}"})
 
     def get(self, path: str, params: Optional[Dict[str, Any]] = None) -> Any:
         return self._send("GET", path, params=params)

@@ -1,4 +1,4 @@
-"""Lumi runtime (layer 3): the eight operations, independent of any MCP SDK
+"""Gohvio MCP runtime (layer 3): the eight operations, independent of any MCP SDK
 or AI client. Every operation returns a `Result`, writes one audit line and
 never writes to a source system.
 """
@@ -44,12 +44,12 @@ PROPOSAL_PLAIN = {"update_field": "update one field", "decide_owner": "decide wh
 READ_ONLY = Approval(required=False, note=NOTHING_CHANGED)
 
 
-class LumiEngine:
+class GohvioEngine:
     def __init__(self, home: Path, connector_factory: Optional[Callable[[str], Any]] = None,
                  chat: Optional[chat_gr.ChatGuardrails] = None):
         self.inst = Instance(home, connector_factory)
-        # Guardrails added in the chat (drafts until approved). Default: the installation's .lumi folder.
-        self.chat = chat or chat_gr.ChatGuardrails(self.inst.home / ".lumi", volume=False, online=False)
+        # Guardrails added in the chat (drafts until approved). Default: the installation's .gohvio folder (or its .lumi folder from before the rename).
+        self.chat = chat or chat_gr.ChatGuardrails(chat_gr.local_state_dir(self.inst.home), volume=False, online=False)
         self._kn: Optional[Knowledge] = None
         self.config_error: Optional[KnowledgeError] = None
         self._stamp: Tuple = ()
@@ -85,10 +85,10 @@ class LumiEngine:
     def versions(self, terms: Optional[Dict[str, int]] = None) -> Versions:
         core = _CORE_COMMIT_FILE.read_text().strip()[:12] if _CORE_COMMIT_FILE.exists() else "unknown"
         if self._kn is None:
-            return Versions(lumi_mcp=VERSION, community=_community()["release"], core_commit=core,
+            return Versions(gohvio_mcp=VERSION, community=_community()["release"], core_commit=core,
                             business_rules="invalid", terms={})
         k = self._kn
-        return Versions(lumi_mcp=VERSION, community=k.community["release"], core_commit=core,
+        return Versions(gohvio_mcp=VERSION, community=k.community["release"], core_commit=core,
                         business_rules=f"v{k.definitions.version}/{k.guardrails.version}#{k.fingerprint}",
                         terms=terms or {})
 
@@ -277,7 +277,7 @@ class LumiEngine:
         return self._run("get_business_context", {"topic": topic}, go)
 
     def _waits_over_default(self, t: Term) -> bool:
-        """An unapproved business entry where a Gohvio default exists: Lumi asks instead of using
+        """An unapproved business entry where a Gohvio default exists: Gohvio MCP asks instead of using
         the default (Emily, 13 Dec 2026)."""
         key = dict_core.term_key(t.term)
         return (not t.approved and t.status not in DECLINED and key in self.kn.community["default_terms"]
@@ -345,7 +345,7 @@ class LumiEngine:
                     summary = (f'Using Gohvio\'s standard definition of "{r.term.term}": your definitions have no '
                                "entry with that name. Add it to definitions.yaml to use your own.")
                     if r.term.compute is not None:
-                        summary += f" Lumi calculates it as: {r.term.calculation} {kn.standard_note(r.term.term)}".rstrip()
+                        summary += f" Gohvio MCP calculates it as: {r.term.calculation} {kn.standard_note(r.term.term)}".rstrip()
                 else:
                     summary = f'1 approved definition: "{r.term.term}" (approved_by: {show(r.term.approved_by)}).'
                 alike = kn.lookalike(term) if r.layer == "community_default" else None
@@ -735,7 +735,7 @@ class LumiEngine:
                        + self.chat.persistence())
             q = []
             if new:
-                q.append("Do these guardrails say what you mean? If yes, who approves them? Lumi applies a guardrail "
+                q.append("Do these guardrails say what you mean? If yes, who approves them? Gohvio MCP applies a guardrail "
                          "only after approve_guardrails is called with its rule_id and the approver's name.")
             if not entries:
                 q.append("No line was read as a guardrail. Write each one as a sentence such as \"Closed Won deals must "
@@ -755,7 +755,7 @@ class LumiEngine:
             _ = self.kn  # reload, so this result records the fingerprint that now includes them
             q = [f"No chat guardrail with rule_id {', '.join(missing)}. Run get_business_context to see the drafts."] \
                 if missing else []
-            summary = (f"{len(done)} guardrail(s) approved by {show(approved_by)}; Lumi applies them from now on in "
+            summary = (f"{len(done)} guardrail(s) approved by {show(approved_by)}; Gohvio MCP applies them from now on in "
                        "check_guardrails, identify_discrepancies, reconcile_metrics and investigate_discrepancy. " if done else
                        "No guardrail was approved. ")
             summary += "".join(f"{e['rule_id']} was already approved by {show(e.get('approved_by', ''))}; "

@@ -35,22 +35,22 @@ def _imports(path: Path):
 
 
 def test_intelligence_and_connectors_do_not_depend_on_the_mcp_sdk():
-    for pkg in ("lumi", "gohvio_connectors", "gohvio_core"):
+    for pkg in ("gohvio_rules", "gohvio_connectors", "gohvio_core"):
         for p in (SRC / pkg).rglob("*.py"):
             bad = [m for m in _imports(p) if m == "mcp" or m.startswith("mcp.") or m.startswith("mcp_types")]
             assert not bad, f"{p} imports {bad}"
 
 
 def test_no_client_specific_sdk_in_the_core():
-    for pkg in ("lumi", "gohvio_connectors"):
+    for pkg in ("gohvio_rules", "gohvio_connectors"):
         for p in (SRC / pkg).rglob("*.py"):
             bad = [m for m in _imports(p) if m.split(".")[0] in ("anthropic", "openai")]
             assert not bad, f"{p} imports {bad}"
 
 
-# The only tools that change anything: Lumi's own chat guardrails, saved in its state folder.
+# The only tools that change anything: Gohvio MCP's own chat guardrails, saved in its state folder.
 # They never reach a source system (no connector is imported by chat_guardrails).
-LUMI_RULE_TOOLS = {"add_guardrails", "approve_guardrails", "remove_guardrails"}
+RULE_TOOLS = {"add_guardrails", "approve_guardrails", "remove_guardrails"}
 
 
 def test_only_the_chat_guardrail_tools_change_anything_and_none_names_a_write():
@@ -60,7 +60,7 @@ def test_only_the_chat_guardrail_tools_change_anything_and_none_names_a_write():
     tools = anyio.run(server.list_tools)
     assert len(tools) == 12
     for t in tools:
-        if t.name in LUMI_RULE_TOOLS:  # honest annotations: AI apps ask the user before these run
+        if t.name in RULE_TOOLS:  # honest annotations: AI apps ask the user before these run
             assert t.annotations.read_only_hint is False and t.annotations.open_world_hint is False, t.name
         else:
             assert t.annotations.read_only_hint is True and t.annotations.destructive_hint is False, t.name
@@ -78,7 +78,7 @@ def test_connectors_only_use_the_read_only_client():
             assert "post_allow=()" in text, f"{p} allows POST"
 
 
-# Hulk, 4 Dec 2026 (lumi-mcp safety scan): the mirror is copied byte for byte,
+# Hulk, 4 Dec 2026 (gohvio-mcp safety scan): the mirror is copied byte for byte,
 # so an email address or UUID in a private-repo comment would reach this public
 # repo on the next sync. gitleaks catches keys, not personal data. This checks
 # emails and dashed UUIDs only; it does not catch names, phone numbers or CRM
@@ -140,7 +140,7 @@ def test_no_real_email_or_uuid_in_mirrored_or_demo_files():
 
 
 def test_chat_guardrails_never_reach_a_source_system():
-    p = SRC / "lumi" / "chat_guardrails.py"
+    p = SRC / "gohvio_rules" / "chat_guardrails.py"
     mods = _imports(p)
     assert not [m for m in mods if m.startswith("gohvio_connectors") and m != "gohvio_connectors.files"], mods
     assert not [m for m in mods if m.split(".")[0] in ("requests", "httpx", "urllib", "socket")], mods

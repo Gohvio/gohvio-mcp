@@ -6,9 +6,9 @@ import sys
 import anyio
 
 from conftest import DATA
-from lumi.chat_guardrails import ChatGuardrails
-from lumi.contracts import SourceRef
-from lumi.engine import LumiEngine
+from gohvio_rules.chat_guardrails import ChatGuardrails
+from gohvio_rules.contracts import SourceRef
+from gohvio_rules.engine import GohvioEngine
 import pytest
 
 
@@ -19,7 +19,7 @@ def chat(tmp_path):
 
 @pytest.fixture
 def eng(home, chat):
-    return LumiEngine(home, chat=chat)
+    return GohvioEngine(home, chat=chat)
 
 
 def _approve(eng, text, who="Dana"):
@@ -52,7 +52,7 @@ def test_up_to_ten_record_ids_are_given_per_rule(eng, home, chat, tmp_path):
     pd.DataFrame([{"Record ID": 100 + i, "Company name": f"C{i}", "Country/Region": ""} for i in range(25)]) \
         .to_csv(path / "a.csv", index=False)
     (home / "sources.yaml").write_text(f"files:\n  allowed_paths: ['{path}']\n")
-    eng = LumiEngine(home, chat=chat)
+    eng = GohvioEngine(home, chat=chat)
     (rid,) = _approve(eng, "Every account must have a country")
     res = eng.check_guardrails([SourceRef(system="file", object="account", path=str(path / "a.csv"))])
     row = _row(res, rid)
@@ -129,7 +129,7 @@ def test_it_never_builds_a_connector_for_file_sources_and_changes_nothing(home, 
         calls.append(system)
         raise AssertionError("no connector should be built")
 
-    eng = LumiEngine(home, connector_factory=factory, chat=chat)
+    eng = GohvioEngine(home, connector_factory=factory, chat=chat)
     _approve(eng, "Every account must have a country")
     saved = chat.path.read_bytes()
     eng.check_guardrails(list(accounts))
@@ -141,7 +141,7 @@ def test_check_over_stdio_with_one_source(home, tmp_path):
     from mcp.client import Client
     from mcp.client.stdio import StdioServerParameters
 
-    env = {**os.environ, "LUMI_STATE_DIR": str(tmp_path / "state")}
+    env = {**os.environ, "GOHVIO_MCP_STATE_DIR": str(tmp_path / "state")}
     params = StdioServerParameters(command=sys.executable, args=["-m", "gohvio_mcp", "--home", str(home)], env=env)
     a = {"system": "file", "object": "account", "path": str(DATA / "hubspot_companies.csv")}
 

@@ -1,4 +1,4 @@
-# Feature map: Gohvio Lumi MCP
+# Feature map: Gohvio MCP
 
 | Feature | File | Journey |
 |---|---|---|

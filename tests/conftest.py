@@ -19,12 +19,12 @@ def home(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def engine(home: Path):
-    from lumi.engine import LumiEngine
-    return LumiEngine(home)
+    from gohvio_rules.engine import GohvioEngine
+    return GohvioEngine(home)
 
 
 def src(name: str, obj: str):
-    from lumi.contracts import SourceRef
+    from gohvio_rules.contracts import SourceRef
     return SourceRef(system="file", object=obj, path=str(DATA / name))
 
 

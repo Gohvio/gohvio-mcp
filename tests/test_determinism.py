@@ -3,7 +3,7 @@ fields (audit id, pull time) are removed."""
 import hashlib
 import json
 
-from lumi.contracts import Period
+from gohvio_rules.contracts import Period
 
 
 def _stable(res) -> str:
@@ -15,20 +15,20 @@ def _stable(res) -> str:
 
 
 def test_identify_is_deterministic(home, accounts):
-    from lumi.engine import LumiEngine
-    hashes = {_stable(LumiEngine(home).identify_discrepancies(*accounts)) for _ in range(3)}
+    from gohvio_rules.engine import GohvioEngine
+    hashes = {_stable(GohvioEngine(home).identify_discrepancies(*accounts)) for _ in range(3)}
     assert len(hashes) == 1
 
 
 def test_reconcile_is_deterministic(home, deals):
-    from lumi.engine import LumiEngine
+    from gohvio_rules.engine import GohvioEngine
     p = Period(start="2026-01-01", end="2026-12-31")
-    hashes = {_stable(LumiEngine(home).reconcile_metrics("ARR", list(deals), p)) for _ in range(3)}
+    hashes = {_stable(GohvioEngine(home).reconcile_metrics("ARR", list(deals), p)) for _ in range(3)}
     assert len(hashes) == 1
 
 
 def test_results_record_versions_for_reproducibility(engine, deals):
     r = engine.reconcile_metrics("ARR", list(deals))
     v = r.versions
-    assert v.lumi_mcp and v.community == "2026.12.2" and len(v.core_commit) == 12
+    assert v.gohvio_mcp and v.community == "2026.12.2" and len(v.core_commit) == 12
     assert v.business_rules.startswith("v3/1#") and v.terms == {"ARR": 2}

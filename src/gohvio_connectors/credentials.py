@@ -9,13 +9,19 @@ from __future__ import annotations
 import os
 from typing import Dict, Optional
 
-KEYRING_SERVICE = "gohvio-lumi-mcp"
+KEYRING_SERVICE = "gohvio-mcp"
+# The keychain name before the rename to Gohvio MCP. Read only, so tokens saved then are still found.
+LEGACY_KEYRING_SERVICE = "gohvio-lumi-mcp"
 
 
 def _keyring_get(instance: str, account: str) -> Optional[str]:
     try:
         import keyring  # optional backend; absent or locked keychain -> None
-        return keyring.get_password(f"{KEYRING_SERVICE}:{instance}", account)
+        for service in (KEYRING_SERVICE, LEGACY_KEYRING_SERVICE):
+            value = keyring.get_password(f"{service}:{instance}", account)
+            if value:
+                return value
+        return None
     except Exception:
         return None
 

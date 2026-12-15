@@ -1,8 +1,8 @@
-"""lumi-mcp uses only the mirrored engine's public API.
+"""gohvio-mcp uses only the mirrored engine's public API.
 
 The engine (src/gohvio_core/, mirrored from Gohvio's app) names its public
 functions in the PUBLIC API section of guardrails/cross_file.py. Underscore
-names are internal and may change on any sync. Before v117.03 lumi-mcp called
+names are internal and may change on any sync. Before v117.03 gohvio-mcp called
 eight of them and overwrote cross_file.SAMPLE_ROWS under a lock to see every
 disagreement; that override silently stopped working when the engine took
 sample_rows as an argument. These tests keep both from coming back.
@@ -12,10 +12,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CORE = ROOT / "src" / "gohvio_core"
-CALLER_DIRS = ("src/lumi", "src/gohvio_mcp", "src/gohvio_connectors", "tests", "scripts")
+CALLER_DIRS = ("src/gohvio_rules", "src/gohvio_mcp", "src/gohvio_connectors", "tests", "scripts")
 THIS = Path(__file__).resolve()
 
-# The eight helpers lumi-mcp used to call. They no longer exist in the engine,
+# The eight helpers gohvio-mcp used to call. They no longer exist in the engine,
 # so any use of them is a regression wherever it appears.
 RETIRED = {"_norm_value", "_to_number", "_keys", "_index_by_key", "_sheet_row",
            "_date_format", "_to_date", "_date_series"}
@@ -48,7 +48,7 @@ def _callers():
 def _engine_handles(trees):
     """Every name any caller binds to something from gohvio_core ("xf",
     "dict_core", ...). A handle reached another way (disc.xf, or
-    `from lumi.discrepancies import xf`) keeps its name, so it is still seen."""
+    `from gohvio_rules.discrepancies import xf`) keeps its name, so it is still seen."""
     names = set()
     for tree in trees:
         for n in ast.walk(tree):
@@ -126,7 +126,7 @@ def test_the_guards_catch_what_they_are_for():
     handles = {"xf"}
     caught = {
         "norm = disc.xf._norm_value": private_access,
-        "from lumi.discrepancies import xf\nxf._to_number(1)": private_access,
+        "from gohvio_rules.discrepancies import xf\nxf._to_number(1)": private_access,
         "getattr(xf, '_canonical_fields')": private_access,
         "xf._display(1)": private_access,
         "disc.xf._display(1)": private_access,
@@ -137,7 +137,7 @@ def test_the_guards_catch_what_they_are_for():
     }
     for src, guard in caught.items():
         assert guard(ast.parse(src), handles), f"{guard.__name__} missed: {src!r}"
-    # Not engine access: lumi's own private attributes, and public engine names.
+    # Not engine access: gohvio_rules' own private attributes, and public engine names.
     for src in ("self._cache = {}", "x = self._cache", "xf.norm_value(1)", "n = xf.MAX_SAMPLE_ROWS"):
         tree = ast.parse(src)
         assert not private_access(tree, handles) and not engine_writes(tree, handles), src
@@ -163,14 +163,14 @@ def test_no_caller_overwrites_engine_state():
 
 def test_the_limit_is_the_engines_own():
     from gohvio_core.guardrails import cross_file as xf
-    from lumi import discrepancies as disc
+    from gohvio_rules import discrepancies as disc
     assert disc.MAX_DISCREPANCIES == xf.MAX_SAMPLE_ROWS
 
 
 def test_more_than_twenty_disagreements_are_all_listed(engine):
-    """The engine's default lists 20 examples. lumi-mcp must ask for every one:
+    """The engine's default lists 20 examples. gohvio-mcp must ask for every one:
     30 accounts whose industry disagrees give 30 discrepancies, not 20."""
-    from lumi.contracts import SourceRef
+    from gohvio_rules.contracts import SourceRef
     n = 30
     a = SourceRef(system="records", object="account", label="erp",
                   records=[{"Company": f"Company {i:02d}", "Domain": f"c{i:02d}.example", "Industry": "Retail"}

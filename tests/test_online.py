@@ -75,11 +75,11 @@ def test_no_token_no_tools(server):
     assert c.post("/mcp", json=INIT, headers={**HDRS, "authorization": "Bearer made-up"}).status_code == 401
 
 
-def test_owner_signs_in_and_the_app_can_call_lumi(server):
+def test_owner_signs_in_and_the_app_can_call_gohvio_mcp(server):
     c, _, _ = server
     tok, _, _ = _token(c, _register(c))
     r = c.post("/mcp", json=INIT, headers={**HDRS, "authorization": f"Bearer {tok['access_token']}"})
-    assert r.status_code == 200 and "gohvio-lumi" in r.text
+    assert r.status_code == 200 and "gohvio-mcp" in r.text
 
 
 def test_wrong_keys_end_that_sign_in_but_never_lock_the_owner_out(server):
@@ -174,7 +174,7 @@ def test_a_short_owner_key_or_plain_http_url_is_refused(tmp_path):
     with pytest.raises(online.OnlineConfigError):
         online.OwnerAuth("short", BASE, tmp_path)
     with pytest.raises(online.OnlineConfigError):
-        online.public_url_from_env({"LUMI_PUBLIC_URL": "http://lumi.example.com"}, 8000)
+        online.public_url_from_env({"GOHVIO_MCP_PUBLIC_URL": "http://gohvio-mcp.example.com"}, 8000)
     assert online.public_url_from_env({"RAILWAY_PUBLIC_DOMAIN": "x.up.railway.app"}, 8000) == "https://x.up.railway.app"
 
 

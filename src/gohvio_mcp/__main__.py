@@ -1,8 +1,8 @@
-"""gohvio-lumi-mcp: run the server over stdio, online, or set up an installation.
+"""gohvio-mcp: run the server over stdio, online, or set up an installation.
 
-    gohvio-lumi-mcp init --home ~/gohvio-acme --id acme --name "Acme Inc"
-    gohvio-lumi-mcp --home ~/gohvio-acme            # stdio server for any MCP client
-    gohvio-lumi-mcp --home ~/gohvio-acme --http     # online, for one owner (needs LUMI_OWNER_KEY)
+    gohvio-mcp init --home ~/gohvio-acme --id acme --name "Acme Inc"
+    gohvio-mcp --home ~/gohvio-acme            # stdio server for any MCP client
+    gohvio-mcp --home ~/gohvio-acme --http     # online, for one owner (needs GOHVIO_MCP_OWNER_KEY)
 """
 from __future__ import annotations
 
@@ -12,17 +12,19 @@ import os
 import sys
 from pathlib import Path
 
+from gohvio_rules.settings import setting
+
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="gohvio-lumi-mcp", description="Gohvio Lumi MCP server (stdio).")
+    ap = argparse.ArgumentParser(prog="gohvio-mcp", description="Gohvio MCP server (stdio).")
     ap.add_argument("command", nargs="?", choices=["serve", "init"], default="serve")
     ap.add_argument("--home", default=os.environ.get("GOHVIO_HOME", ""),
                     help="this business's installation folder (or set GOHVIO_HOME)")
     ap.add_argument("--id", help="init: installation id, e.g. acme")
     ap.add_argument("--name", default="", help="init: business name")
-    ap.add_argument("--http", action="store_true", default=os.environ.get("LUMI_HTTP") == "1",
-                    help="serve online (streamable HTTP) for one owner; needs LUMI_OWNER_KEY")
-    ap.add_argument("--host", default=os.environ.get("LUMI_HOST", "127.0.0.1"),
+    ap.add_argument("--http", action="store_true", default=setting("HTTP") == "1",
+                    help="serve online (streamable HTTP) for one owner; needs GOHVIO_MCP_OWNER_KEY")
+    ap.add_argument("--host", default=setting("HOST", default="127.0.0.1"),
                     help="online: address to listen on (0.0.0.0 on a server)")
     ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8000")), help="online: port")
     args = ap.parse_args(argv)
@@ -32,7 +34,7 @@ def main(argv: list[str] | None = None) -> int:
     # stdout is the MCP channel: logs go to stderr only, and never include secrets.
     logging.basicConfig(stream=sys.stderr, level=logging.WARNING)
     if args.command == "init":
-        from lumi.instance import InstanceError, init_home
+        from gohvio_rules.instance import InstanceError, init_home
         if not args.id:
             ap.error("init needs --id")
         try:
@@ -42,15 +44,15 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print(f"Created installation at {path}. Edit business/definitions.yaml and sources.yaml.", file=sys.stderr)
         return 0
-    from lumi.instance import InstanceError, loose_permissions
+    from gohvio_rules.instance import InstanceError, loose_permissions
     from gohvio_mcp.server import build
     owner_auth = None
     if args.http:
         from gohvio_mcp import online
         try:
             url = online.public_url_from_env(dict(os.environ), args.port)
-            state = Path(os.environ.get("LUMI_STATE_DIR") or (home.expanduser() / ".online"))
-            owner_auth = online.OwnerAuth(os.environ.get("LUMI_OWNER_KEY", ""), url, state)
+            state = Path(setting("STATE_DIR") or (home.expanduser() / ".online"))
+            owner_auth = online.OwnerAuth(setting("OWNER_KEY", default="") or "", url, state)
         except online.OnlineConfigError as e:
             print(str(e), file=sys.stderr)
             return 1
@@ -68,7 +70,7 @@ def main(argv: list[str] | None = None) -> int:
         from mcp.server.transport_security import TransportSecuritySettings
         public = urlparse(owner_auth.public_url)
         hosts = [public.netloc, f"localhost:{args.port}", f"127.0.0.1:{args.port}"]
-        print(f"Lumi online at {owner_auth.public_url}/mcp (owner sign-in at /login).", file=sys.stderr)
+        print(f"Gohvio MCP online at {owner_auth.public_url}/mcp (owner sign-in at /login).", file=sys.stderr)
         server.run("streamable-http", host=args.host, port=args.port,
                    transport_security=TransportSecuritySettings(allowed_hosts=hosts,
                                                                 allowed_origins=[owner_auth.public_url]))

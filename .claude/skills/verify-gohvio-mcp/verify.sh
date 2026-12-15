@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# verify-lumi-mcp: launch | doctor | drive <journey> | inspector | cleanup
+# verify-gohvio-mcp: launch | doctor | drive <journey> | inspector | cleanup
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
-SKILL="$ROOT/.claude/skills/verify-lumi-mcp"
+SKILL="$ROOT/.claude/skills/verify-gohvio-mcp"
 PY="$ROOT/.venv/bin/python"
 EVID="$ROOT/evidence"
 STAMP="$(date +%Y%m%d-%H%M%S)"
@@ -18,22 +18,22 @@ case "${1:-}" in
     fi
     "$PY" -m pip install -q -e "$ROOT[dev]"
     "$PY" "$ROOT/scripts/make_demo.py"
-    echo "READY: $("$ROOT/.venv/bin/gohvio-lumi-mcp" --help | head -1)"
+    echo "READY: $("$ROOT/.venv/bin/gohvio-mcp" --help | head -1)"
     ;;
   doctor)
     "$PY" - "$ROOT" <<'EOF'
 import sys, anyio
 from pathlib import Path
 root = Path(sys.argv[1])
-from lumi.engine import VERSION
+from gohvio_rules.engine import VERSION
 from gohvio_mcp.server import build
 srv = build(root / "demo" / "home")
 tools = anyio.run(srv.list_tools)
 core = (root / "src/gohvio_core/SOURCE_COMMIT").read_text().strip()[:12]
-RULES = {"add_guardrails", "approve_guardrails", "remove_guardrails"}  # change only Lumi's own chat guardrails
+RULES = {"add_guardrails", "approve_guardrails", "remove_guardrails"}  # change only Gohvio MCP's own chat guardrails
 ok = len(tools) == 12 and all(t.annotations.read_only_hint for t in tools if t.name not in RULES) \
     and {t.name for t in tools if not t.annotations.read_only_hint} == RULES
-print(f"{'OK' if ok else 'NOT OK'} lumi-mcp {VERSION}, core {core}, {len(tools)} tools, "
+print(f"{'OK' if ok else 'NOT OK'} gohvio-mcp {VERSION}, core {core}, {len(tools)} tools, "
       f"read-only except the 3 chat-guardrail tools: {ok}")
 sys.exit(0 if ok else 1)
 EOF
@@ -48,7 +48,7 @@ EOF
   cleanup)
     # Nothing long-lived to stop: each drive's server exits with its client. Only stray
     # servers started from THIS checkout's venv are stopped. Evidence is never removed.
-    pids="$(pgrep -f "$ROOT/.venv/bin/gohvio-lumi-mcp" || true)"
+    pids="$(pgrep -f "$ROOT/.venv/bin/gohvio-mcp" || true)"
     [ -n "$pids" ] && kill $pids && echo "stopped: $pids" || echo "nothing running"
     echo "evidence kept in $EVID"
     ;;

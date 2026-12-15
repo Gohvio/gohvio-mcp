@@ -1,4 +1,4 @@
-"""Evidence run for Lumi online: python scripts/online_evidence.py <base-url> <owner-key> <state/oauth.json> <server.log>. Signs in like an AI app and checks refusals and the three demo answers. Run it only against your own fresh deploy: it registers an app named "ChatGPT" and gets tokens there."""
+"""Evidence run for Gohvio MCP online: python scripts/online_evidence.py <base-url> <owner-key> <state/oauth.json> <server.log>. Signs in like an AI app and checks refusals and the three demo answers. Run it only against your own fresh deploy: it registers an app named "ChatGPT" and gets tokens there."""
 import asyncio, base64, hashlib, json, secrets, sys
 from urllib.parse import urlparse, parse_qs
 import httpx
@@ -56,13 +56,13 @@ async def ask():
                       {t.name for t in tools if not t.annotations.read_only_hint} == rules)
                 f = lambda o, p: {"system": "file", "object": o, "path": p}
                 r = await s.call_tool("identify_discrepancies", {"source_a": f("account", "hubspot_companies.csv"), "source_b": f("account", "salesforce_accounts.csv")})
-                t = r.content[0].text; print("   Lumi:", t[:230])
+                t = r.content[0].text; print("   Gohvio MCP:", t[:230])
                 check("Q1 40 matched / 6 / 4", "40 matched, 6 only in hubspot" in t and "4 only in salesforce" in t)
                 r = await s.call_tool("reconcile_metrics", {"term": "ARR", "sources": [f("deal", "hubspot_deals.csv"), f("deal", "salesforce_opportunities.csv")]})
-                t = r.content[0].text; print("   Lumi:", t[:300])
+                t = r.content[0].text; print("   Gohvio MCP:", t[:300])
                 check("Q2 ARR gap -23,000", "-23,000" in t or "−23,000" in t)
                 r = await s.call_tool("reconcile_metrics", {"term": "Qualified pipeline", "sources": [f("deal", "hubspot_deals.csv"), f("deal", "salesforce_opportunities.csv")]})
-                t = r.content[0].text; print("   Lumi:", t[:300])
+                t = r.content[0].text; print("   Gohvio MCP:", t[:300])
                 check("Q3 asks to approve Qualified pipeline", r.structured_content["status"] == "needs_clarification" and "approve" in t.lower())
 asyncio.run(ask())
 print("== Saved sign-ins")

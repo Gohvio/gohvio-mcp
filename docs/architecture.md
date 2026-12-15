@@ -14,7 +14,7 @@ The full audit of Gohvio's private application is in Gohvio's internal notes. Wh
 | Department starter playbooks (`department_playbooks.py`) | Community starter playbooks, and community *default* terms used only where a business has none |
 | Sourced ops knowledge base (`knowledge/`) | The `gohvio://knowledge` resource |
 | HubSpot and Salesforce integrations (Supabase edge functions) | They can't run locally (Deno, Supabase-stored tokens), so their **logic** is ported, not the code: default fields, the 10,000-record refuse-don't-truncate cap, Salesforce API version discovery with the 59.0 fallback, and `domainFromWebsite` |
-| Lumi persona and in-app task prompts | **Not shipped.** They stay private. The open prompts carry the method (evidence first, ask before assuming, never invent), not the product's prompt text |
+| Gohvio MCP persona and in-app task prompts | **Not shipped.** They stay private. The open prompts carry the method (evidence first, ask before assuming, never invent), not the product's prompt text |
 
 Mirroring: `scripts/sync_core.py` copies an explicit file list at a pinned commit and rewrites only the package prefix. `CORE_SOURCE.lock` records source and mirror hashes, and `tests/test_architecture.py` fails if a mirrored file is edited. Gohvio's application remains the single source of truth.
 
@@ -23,13 +23,13 @@ Mirroring: `scripts/sync_core.py` copies an explicit file list at a pinned commi
 ```
 transport      MCP stdio (official Python SDK, protocol 2025-11-25 and 2026-07-28)
 interface      src/gohvio_mcp      tools, resources, prompts; no business logic
-intelligence   src/lumi            knowledge layers, precedence, the operations, audit
+intelligence   src/gohvio_rules            knowledge layers, precedence, the operations, audit
 engine         src/gohvio_core     Gohvio's deterministic engine (mirror)
 connectors     src/gohvio_connectors  HubSpot, Salesforce, files, handed-in records (read only)
 installation   <home>/             one per business: instance, sources, business rules, audit
 ```
 
-Tests enforce the boundaries: `lumi`, `gohvio_connectors` and `gohvio_core` never import the MCP SDK or any AI vendor SDK. Remote transport later means adding an entry point that serves the same `build()` over Streamable HTTP. That needs auth (OAuth) and per-tenant homes, which this server deliberately does not build.
+Tests enforce the boundaries: `gohvio_rules`, `gohvio_connectors` and `gohvio_core` never import the MCP SDK or any AI vendor SDK. Remote transport later means adding an entry point that serves the same `build()` over Streamable HTTP. That needs auth (OAuth) and per-tenant homes, which this server deliberately does not build.
 
 ## 3. Security threat assessment
 
@@ -37,15 +37,15 @@ See [SECURITY.md](../SECURITY.md) and [RESPONSIBILITIES.md](../RESPONSIBILITIES.
 
 ## 4. Knowledge and contribution architecture
 
-- **Layer 1 · Community** (`src/lumi/community`, plus starter playbooks and knowledge from the mirror): methods, starter playbooks, catalogs. Released and versioned (`manifest.yaml`), adopted by upgrading.
+- **Layer 1 · Community** (`src/gohvio_rules/community`, plus starter playbooks and knowledge from the mirror): methods, starter playbooks, catalogs. Released and versioned (`manifest.yaml`), adopted by upgrading.
 - **Layer 2 · Business** (`<home>/business`): definitions with `compute`, `system_of_record`, mappings, owner, version and approval; guardrails in Gohvio's rule format; playbooks. Unknown keys are refused.
-- **Layer 3 · Runtime** (`lumi.knowledge.Knowledge`): `term()` resolves core safety rules > approved business definitions (active and `approved_by` set) > a labelled community default. `precedence_conflicts()` lists every conflict with the layer that won (`winner` is null between equals, which become questions via `conflicts()`). Unapproved definitions are never applied, and are never used as a system of record.
+- **Layer 3 · Runtime** (`gohvio_rules.knowledge.Knowledge`): `term()` resolves core safety rules > approved business definitions (active and `approved_by` set) > a labelled community default. `precedence_conflicts()` lists every conflict with the layer that won (`winner` is null between equals, which become questions via `conflicts()`). Unapproved definitions are never applied, and are never used as a system of record.
 - **Reproducibility:** every result carries `versions`. The same versions return the same answer (`tests/test_determinism.py`).
 - **Contributions:** see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## 5. MCP specifications
 
-**Tools.** The nine analysis tools (`check_guardrails` included) are annotated `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`. `add_guardrails`, `approve_guardrails` and `remove_guardrails` are `readOnlyHint: false`, `openWorldHint: false`: they change only Lumi's own chat guardrails (`src/lumi/chat_guardrails.py`), never a source system. Each returns the `Result` envelope as structured content. The text content is the summary, not a second copy of that JSON. `outputSchema` names the envelope once per tool; it does not repeat every nested model. `scripts/measure_tokens.py` fails if the tool list or a typical call grows sharply.
+**Tools.** The nine analysis tools (`check_guardrails` included) are annotated `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`. `add_guardrails`, `approve_guardrails` and `remove_guardrails` are `readOnlyHint: false`, `openWorldHint: false`: they change only Gohvio MCP's own chat guardrails (`src/gohvio_rules/chat_guardrails.py`), never a source system. Each returns the `Result` envelope as structured content. The text content is the summary, not a second copy of that JSON. `outputSchema` names the envelope once per tool; it does not repeat every nested model. `scripts/measure_tokens.py` fails if the tool list or a typical call grows sharply.
 
 | Tool | Input | Notes |
 |---|---|---|
@@ -60,7 +60,7 @@ See [SECURITY.md](../SECURITY.md) and [RESPONSIBILITIES.md](../RESPONSIBILITIES.
 
 **SourceRef:** `{system: hubspot|salesforce|file|records, object: account|contact|deal, path?, records?, label?}`.
 
-**Result envelope** (`src/lumi/contracts.py`): status, tool, tenant, summary, sources, period, definitions_applied, findings (with evidence and record refs), calculations, root_causes, certainty (measured: key, matches, not covered), recommended_actions, approval (`executed` is always false), questions, data, truncated, untrusted_content, data_notice, versions, audit_id, error.
+**Result envelope** (`src/gohvio_rules/contracts.py`): status, tool, tenant, summary, sources, period, definitions_applied, findings (with evidence and record refs), calculations, root_causes, certainty (measured: key, matches, not covered), recommended_actions, approval (`executed` is always false), questions, data, truncated, untrusted_content, data_notice, versions, audit_id, error.
 
 **Resources:**
 - `gohvio://safety`
@@ -115,7 +115,7 @@ Each tells the client to fetch the business's definition first and never substit
   - community method rules;
   - a full stdio session with the Python SDK client.
 - `scripts/check_inspector.sh` drives the same server with the MCP Inspector CLI (TypeScript SDK).
-- `.claude/skills/verify-lumi-mcp/` is the pstack-style verification skill: launch, doctor, drive, evidence, cleanup.
+- `.claude/skills/verify-gohvio-mcp/` is the pstack-style verification skill: launch, doctor, drive, evidence, cleanup.
 
 ## 8. Risks, open questions, dependencies
 

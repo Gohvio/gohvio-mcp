@@ -83,7 +83,7 @@ async def journey(name: str, c: Client, out: Path) -> None:
                        {"source_a": {**A, "path": "/etc/hosts"}, "source_b": B})
         check("safety: file outside installation refused", r["error"]["code"] == "PATH_NOT_ALLOWED")
         tools = (await c.list_tools()).tools
-        rules = {"add_guardrails", "approve_guardrails", "remove_guardrails"}  # Lumi's own chat guardrails only
+        rules = {"add_guardrails", "approve_guardrails", "remove_guardrails"}  # Gohvio MCP's own chat guardrails only
         check("safety: every source tool read-only; only the 3 chat-guardrail tools are not",
               len(tools) == 12 and all(t.annotations.read_only_hint for t in tools if t.name not in rules)
               and {t.name for t in tools if not t.annotations.read_only_hint} == rules)
@@ -123,7 +123,7 @@ async def main(name: str, out: Path) -> int:
     (home / "sources.yaml").write_text(f"files:\n  allowed_paths: ['{DATA}']\n")
     for p in [home, *home.rglob("*")]:  # an installation is owner-only, as `init` creates it
         p.chmod(0o700 if p.is_dir() else 0o600)
-    params = StdioServerParameters(command=str(ROOT / ".venv" / "bin" / "gohvio-lumi-mcp"), args=["--home", str(home)])
+    params = StdioServerParameters(command=str(ROOT / ".venv" / "bin" / "gohvio-mcp"), args=["--home", str(home)])
     async with Client(params) as c:
         await journey(name, c, out)
     audit = list((home / "audit").glob("*.jsonl"))
