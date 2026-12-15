@@ -109,3 +109,17 @@ def test_a_weak_owner_key_stops_the_server_under_either_setting_name(home, tmp_p
     monkeypatch.setenv(name, "a" * 32)
     assert main(["--home", str(home), "--http"]) == 1
     assert "secrets.token_urlsafe(32)" in capsys.readouterr().err
+
+
+def test_a_bad_redirect_hosts_value_stops_the_server_with_the_message(home, tmp_path, monkeypatch, capsys):
+    """Xavier: main() exits 1 and says what the setting takes."""
+    import string
+    from gohvio_mcp.__main__ import main
+    for var in ("LUMI_OWNER_KEY", "GOHVIO_MCP_PUBLIC_URL", "LUMI_PUBLIC_URL", "RAILWAY_PUBLIC_DOMAIN"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("GOHVIO_MCP_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("GOHVIO_MCP_OWNER_KEY", string.ascii_letters[:40])
+    monkeypatch.setenv("GOHVIO_MCP_REDIRECT_HOSTS", "https://app.example.com")
+    assert main(["--home", str(home), "--http"]) == 1
+    err = capsys.readouterr().err
+    assert "GOHVIO_MCP_REDIRECT_HOSTS takes exact hostnames" in err and "punycode" in err

@@ -6,7 +6,9 @@
 
 - Apps can only send you back to `chatgpt.com`, `claude.ai`, `localhost`, `127.0.0.1` or `::1` after sign-in. Before, any https site could register, so a link from a stranger could end with their site reading your data once you entered your key. An app on any other site is now refused when it registers (400).
 - To connect an AI app on another site, set `GOHVIO_MCP_REDIRECT_HOSTS` to its exact hostnames, separated by commas (no wildcards, no `https://`). A value that is not a plain hostname stops the server with a message.
-- The owner key must be at least 32 characters with at least 16 different characters. A key like `aaaa...` was accepted before; now the server will not start and shows how to make a good one.
+- The owner key must be at least 32 characters with at least 8 different characters. A key like `aaaa...` or `password` repeated was accepted before; now the server will not start and shows how to make a good one. Random keys (`openssl rand -hex 32`, a UUID, the command below) pass.
+- Return sites with a `#` part are refused, as OAuth requires.
+- Removing a host ends access for apps on it at once (their tokens stop working), and the server log names each refused app and the host to add back.
 
 **If you already run Gohvio MCP online:**
 - If the server does not start after upgrading, your owner key is too weak. Make a new one with `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`, set it as `GOHVIO_MCP_OWNER_KEY` and redeploy. Every app is signed out, so connect each one again.

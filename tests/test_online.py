@@ -177,11 +177,13 @@ def test_the_login_page_escapes_the_app_name(server):
 def test_a_short_owner_key_or_plain_http_url_is_refused(tmp_path):
     with pytest.raises(online.OnlineConfigError):
         online.OwnerAuth("short", BASE, tmp_path)
-    for weak in ("a" * 32, "test" * 10, "abcdefghijklmno" * 3):  # long enough, too few different characters
+    for weak in ("a" * 32, "test" * 10, "password" * 4, "changeme" * 4):  # long enough, too few different characters
         with pytest.raises(online.OnlineConfigError) as e:
             online.OwnerAuth(weak, BASE, tmp_path)
         assert "secrets.token_urlsafe(32)" in str(e.value)  # the error shows how to make a good one
     online.OwnerAuth(secrets.token_urlsafe(32), BASE, tmp_path / "ok")
+    for strong in (secrets.token_hex(16), secrets.token_hex(32), str(__import__("uuid").uuid4())):
+        online.OwnerAuth(strong, BASE, tmp_path / "ok")  # Dr Strange F1: random keys were refused
     with pytest.raises(online.OnlineConfigError):
         online.public_url_from_env({"GOHVIO_MCP_PUBLIC_URL": "http://gohvio-mcp.example.com"}, 8000)
     assert online.public_url_from_env({"RAILWAY_PUBLIC_DOMAIN": "x.up.railway.app"}, 8000) == "https://x.up.railway.app"
@@ -296,6 +298,48 @@ def test_an_app_whose_host_is_no_longer_allowed_cannot_sign_in(home, tmp_path):
                                         "redirect_uri": "https://evil.example/cb", "code_challenge": "x" * 43,
                                         "code_challenge_method": "S256"})
     assert r.status_code == 400 and "location" not in r.headers
+
+
+def test_eight_different_characters_is_the_line(tmp_path):
+    online.OwnerAuth("abcdefgh" * 4, BASE, tmp_path / "ok")  # 32 characters, 8 different: accepted
+    with pytest.raises(online.OnlineConfigError):
+        online.OwnerAuth("abcdefg" * 5, BASE, tmp_path / "no")  # 35 characters, 7 different: refused
+
+
+def test_a_refused_app_is_named_in_the_log_for_the_owner(home, tmp_path, caplog):
+    """Dr Strange F2: the owner sees which app stopped and what to add, never its client id."""
+    state = tmp_path / "state"
+    allowed = online.redirect_hosts({online.REDIRECT_HOSTS_SETTING: "app.example.org"})
+    auth = online.OwnerAuth(KEY, BASE, state, allowed_hosts=allowed)
+    from mcp.shared.auth import OAuthClientInformationFull
+    anyio.run(auth.register_client, OAuthClientInformationFull(
+        client_id="c-secret-id", client_name="Acme Assistant", redirect_uris=["https://app.example.org/cb"],
+        grant_types=["authorization_code"], response_types=["code"], token_endpoint_auth_method="none"))
+    with caplog.at_level("WARNING", logger="gohvio_mcp.online"):
+        assert anyio.run(online.OwnerAuth(KEY, BASE, state).get_client, "c-secret-id") is None
+    [line] = [r.getMessage() for r in caplog.records]
+    assert "Acme Assistant" in line and "app.example.org" in line and online.REDIRECT_HOSTS_SETTING in line
+    assert "c-secret-id" not in line
+
+
+def test_a_token_stops_working_when_its_app_is_no_longer_allowed(home, tmp_path):
+    """Hulk 1: removing a host ends the app's access at once, not when its token expires."""
+    state = tmp_path / "state"
+    allowed = online.redirect_hosts({online.REDIRECT_HOSTS_SETTING: "app.example.org"})
+    auth = online.OwnerAuth(KEY, BASE, state, allowed_hosts=allowed)
+    from mcp.shared.auth import OAuthClientInformationFull
+    anyio.run(auth.register_client, OAuthClientInformationFull(
+        client_id="c1", redirect_uris=["https://app.example.org/cb"], grant_types=["authorization_code"],
+        response_types=["code"], token_endpoint_auth_method="none"))
+    tok = auth._issue("c1", ["x"])
+    assert anyio.run(auth.load_access_token, tok.access_token) is not None
+    assert anyio.run(online.OwnerAuth(KEY, BASE, state).load_access_token, tok.access_token) is None
+
+
+@pytest.mark.parametrize("uri", ["https://chatgpt.com/cb#frag", "https://claude.ai/cb#"])
+def test_a_return_site_with_a_fragment_is_refused(server, uri):
+    """Xavier: OAuth forbids a fragment in a redirect URI."""
+    assert _reg_status(server[0], uri) == 400
 
 
 def test_the_readme_lists_the_same_default_hosts_as_the_code():

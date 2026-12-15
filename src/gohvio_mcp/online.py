@@ -13,6 +13,7 @@ import hashlib
 import hmac
 import html
 import json
+import logging
 import os
 import re
 import secrets
@@ -35,8 +36,9 @@ from starlette.responses import HTMLResponse, PlainTextResponse, RedirectRespons
 # Wire values from before the rename to Gohvio MCP. Changing them would sign out every connected app, so they stay.
 SCOPE = "lumi"
 MIN_KEY_LENGTH = 32
-MIN_KEY_DISTINCT = 16             # different characters: "a" * 32 or "test" * 10 is long but guessable
+MIN_KEY_DISTINCT = 8              # different characters: "a" * 32 or "password" * 4 is long but guessable
 GENERATE_KEY = "python3 -c \"import secrets; print(secrets.token_urlsafe(32))\""
+log = logging.getLogger(__name__)
 # The sites an app may send the owner back to after sign-in (exact hostnames). README "Keep it safe"
 # lists the same hosts. The owner adds others with GOHVIO_MCP_REDIRECT_HOSTS.
 DEFAULT_REDIRECT_HOSTS = ("chatgpt.com", "claude.ai", "localhost", "127.0.0.1", "::1")
@@ -71,7 +73,8 @@ def redirect_hosts(env: Optional[Dict[str, str]] = None) -> frozenset:
     bad = [h for h in extra if not _valid_host(h) or h.startswith(".") or h.endswith(".") or ".." in h]
     if bad:
         raise OnlineConfigError(f"{REDIRECT_HOSTS_SETTING} takes exact hostnames separated by commas, for example "
-                                f"app.example.com (no https://, paths, ports or wildcards). Not a hostname: {bad[0]!r}")
+                                f"app.example.com (no https://, paths, ports or wildcards; for a name with accents use its punycode "
+                                f"form, xn--...). Not a hostname: {bad[0]!r}")
     return frozenset(DEFAULT_REDIRECT_HOSTS) | frozenset(extra)
 
 
@@ -81,6 +84,8 @@ def _safe_redirect(uri: str, allowed: frozenset = frozenset(DEFAULT_REDIRECT_HOS
         p = urlparse(uri)
         host = p.hostname
     except ValueError:
+        return False
+    if "#" in uri:  # OAuth forbids a fragment in a redirect URI
         return False
     if p.username is not None or p.password is not None or not host:  # https://chatgpt.com@evil.example
         return False
@@ -145,7 +150,15 @@ class OwnerAuth:
         if not raw:
             return None
         # An app registered before its host was allowed (or after the owner removed it) cannot sign in.
-        if not all(_safe_redirect(str(u), self.allowed_hosts) for u in raw.get("redirect_uris") or []):
+        refused = [str(u) for u in raw.get("redirect_uris") or [] if not _safe_redirect(str(u), self.allowed_hosts)]
+        if refused:
+            try:
+                host = urlparse(refused[0]).hostname or refused[0]
+            except ValueError:
+                host = refused[0]
+            log.warning("The app %r cannot sign in: it returns to %r, a host this server does not allow. If you use "
+                        "that app, add that host to %s and redeploy.", raw.get("client_name") or "An app", host,
+                        REDIRECT_HOSTS_SETTING)
             return None
         return OAuthClientInformationFull.model_validate({k: v for k, v in raw.items() if not k.startswith("_")})
 
@@ -215,6 +228,8 @@ class OwnerAuth:
     async def load_access_token(self, token: str) -> Optional[AccessToken]:
         raw = self._state["access"].get(_hash(token))
         if not raw or raw["expires_at"] <= self._now():
+            return None
+        if await self.get_client(raw["client_id"]) is None:  # its app is no longer allowed
             return None
         return AccessToken(token=token, client_id=raw["client_id"], scopes=raw["scopes"],
                            expires_at=raw["expires_at"], resource=self.resource, subject="owner")
