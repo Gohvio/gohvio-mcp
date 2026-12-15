@@ -179,8 +179,8 @@ On this page click **Use this template → Create a new repository**, and make i
 ### 2. Deploy it on Railway
 
 1. In Railway: **New Project → Deploy from GitHub repo**, and pick your copy. Railway builds it from the `Dockerfile`.
-2. **Settings → Networking → Generate Domain.** That is your Gohvio MCP's address, for example `https://your-gohvio-mcp.up.railway.app`.
-3. **Variables:** add `GOHVIO_MCP_OWNER_KEY` with a long random value. It is the password for connecting apps to your Gohvio MCP. Make one with:
+2. **Settings → Networking → Generate Domain.** That is your Gohvio MCP server's address, for example `https://your-gohvio-mcp.up.railway.app`.
+3. **Variables:** add `GOHVIO_MCP_OWNER_KEY` with a long random value. It is the password for connecting apps to your Gohvio MCP server. Make one with:
 
    ```bash
    python3 -c "import secrets; print(secrets.token_urlsafe(32))"
@@ -196,8 +196,8 @@ Your first deploy uses the demo installation (made-up data), so you can test it 
 
 1. Go to [chatgpt.com/plugins](https://chatgpt.com/plugins), click **+**, then **Add custom MCP server**. Your ChatGPT plan or workspace must allow custom MCP servers.
 2. **Server URL:** `https://your-gohvio-mcp.up.railway.app/mcp`. **Authentication:** OAuth.
-3. Confirm the warning and create it. ChatGPT opens your Gohvio MCP's sign-in page: enter your owner key.
-4. In a chat, type **@** and pick your Gohvio MCP. On the demo, ask the questions from step 6 above.
+3. Confirm the warning and create it. ChatGPT opens your Gohvio MCP server's sign-in page: enter your owner key.
+4. In a chat, type **@** and pick your Gohvio MCP server. On the demo, ask the questions from step 6 above.
 
 **Claude (web or desktop):** **Settings → Connectors → Add custom connector**, the same URL, then sign in with your owner key.
 
@@ -230,6 +230,8 @@ Files are enough to start. To read the CRM itself, set `enabled: true` for it in
   ```
 
   `mycompany` is the `--id` from step 4. If Gohvio MCP then says "No credential found", check the name, or allow access if your OS asked.
+
+  A token saved before the rename to Gohvio MCP, under `gohvio-lumi-mcp:mycompany`, is still read. To revoke a token, delete it under that old name too: `.venv/bin/keyring del "gohvio-lumi-mcp:mycompany" hubspot`.
 - **No keychain (some Linux setups):** leave `credential: {env: GOHVIO_HUBSPOT_TOKEN}` and add `"env": {"GOHVIO_HUBSPOT_TOKEN": "..."}` to the app's block in step 5 (Claude Code: use the keychain, since `claude mcp add -e` leaves the token in your shell history). That stores the token as plain text in the app's config file, so make the file private (`chmod 600 <file>`), and never put a token in a file inside a project folder or one you commit or sync.
 - **Your AI app can read what you can.** Gohvio MCP sends your credentials only to HubSpot or Salesforce. An AI app that can run commands or read files on your computer could read the keychain, these files and `data/`, and what it reads goes to its model provider. Don't approve commands that read your keychain or these files.
 - Ask *"Using gohvio-mcp, which sources are connected?"* A CRM shows as ready only after a test read succeeds. Gohvio MCP can't tell whether the token could also write, so use a read-only one.

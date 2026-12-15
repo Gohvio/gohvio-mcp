@@ -270,9 +270,9 @@ def _page(app: tuple, request_id: str, message: str = "") -> HTMLResponse:
     body = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>Sign in to Gohvio MCP</title>
 <meta name="viewport" content="width=device-width,initial-scale=1"></head>
 <body style="font-family:system-ui,sans-serif;max-width:28rem;margin:4rem auto;padding:0 1rem">
-<h1 style="font-size:1.4rem">Connect an app to your Gohvio MCP</h1>
+<h1 style="font-size:1.4rem">Connect an app to your Gohvio MCP server</h1>
 <p>The app calls itself <b>{e(name)}</b>, a name it chose. After you connect, you go back to
-<b>{e(site)}</b>, and that site gets read access to everything your Gohvio MCP reads.</p>
+<b>{e(site)}</b>, and that site gets read access to everything this server reads.</p>
 <p><b>Only continue if you started this yourself, from your AI app just now, and {e(site)} is that app's
 site</b> (for example chatgpt.com or claude.ai). If someone sent you this link, close this page.</p>
 <p>Enter the owner key you set as <code>GOHVIO_MCP_OWNER_KEY</code>. Gohvio MCP stays read-only: it never writes to

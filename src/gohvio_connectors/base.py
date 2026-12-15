@@ -29,10 +29,17 @@ MAX_RECORDS = 10_000
 HTTP_TIMEOUT_S = 30.0
 
 
-try:
-    VERSION = _pkg_version("gohvio-mcp")
-except PackageNotFoundError:  # running from a source tree without an install
-    VERSION = "dev"
+def _installed_version() -> str:
+    # "gohvio-lumi-mcp" was the package name before the rename: an install that has not re-run bootstrap.
+    for name in ("gohvio-mcp", "gohvio-lumi-mcp"):
+        try:
+            return _pkg_version(name)
+        except PackageNotFoundError:
+            continue
+    return "dev"  # running from a source tree without an install
+
+
+VERSION = _installed_version()
 
 class ConnectorError(Exception):
     """A failure the user can act on. `code` is one of the Result error codes."""

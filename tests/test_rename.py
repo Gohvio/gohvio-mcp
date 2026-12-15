@@ -80,7 +80,7 @@ ALLOWED = {
     "src/gohvio_mcp/online.py": 2,              # sign-in scope and key fingerprint, unchanged so apps stay signed in
     "scripts/online_evidence.py": 1,            # signs in with that scope
     "tests/test_online.py": 1,                  # same
-    "README.md": 1,                             # says an old .lumi folder keeps working
+    "README.md": 2,                             # an old .lumi folder and an old keychain entry keep working
     ".gitignore": 4,                            # old folder names stay ignored
     ".gitleaksignore": 1,                       # where PR #10 was
     "pyproject.toml": 1,                        # the old command, kept as an alias until 0.3

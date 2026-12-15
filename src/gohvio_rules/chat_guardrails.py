@@ -429,7 +429,7 @@ class ChatGuardrails:
         old = self.dir.parent / ".lumi" / FILE_NAME
         if self.dir.name == ".gohvio" and old.exists():
             note = (" A .lumi folder from before the rename also holds chat guardrails; they are not used. "
-                    "Move its chat_guardrails.json into .gohvio to use them.")
+                    "To use them, add them again in the chat, or copy that file into .gohvio (copying replaces what .gohvio holds).")
         return (f"Saved in this installation's {self.dir.name} folder on this computer. On a hosted server, set "
                 "GOHVIO_MCP_STATE_DIR to a mounted volume, or they are lost at the next redeploy." + note)
 
