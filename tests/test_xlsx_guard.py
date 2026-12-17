@@ -324,16 +324,17 @@ def test_reader_gets_no_secrets_in_its_environment(tmp_path, procs, monkeypatch)
     assert env["LC_ALL"] == "C.UTF-8"
 
 
-def test_third_reader_waits_then_is_refused(tmp_path, monkeypatch):
+def test_third_reader_is_refused_at_once_with_busy(tmp_path, monkeypatch):
     sem = threading.BoundedSemaphore(2)
     monkeypatch.setattr(files, "_READERS", sem)
-    monkeypatch.setattr(files, "XLSX_TIME_LIMIT_S", 0.2)
     sem.acquire()
     sem.acquire()
     p = tmp_path / "x.xlsx"
     p.write_bytes(b"PK")
-    msg = refused(p, "RATE_LIMITED")
-    assert "2 other spreadsheets are being read" in msg
+    t = time.monotonic()
+    msg = refused(p, "BUSY")
+    assert time.monotonic() - t < 0.1
+    assert "still working on 2 other spreadsheets" in msg and "Nothing was changed" in msg
     sem.release()
     sem.release()
 
@@ -354,12 +355,20 @@ def test_at_most_two_readers_run_at_once(tmp_path, monkeypatch):
     wb.active.append([1])
     p = tmp_path / "x.xlsx"
     wb.save(p)
-    ts = [threading.Thread(target=files.read_xlsx, args=(p,)) for _ in range(5)]
+    busy, read = [], []
+
+    def one() -> None:
+        try:
+            read.append(files.read_xlsx(p))
+        except ConnectorError as e:
+            busy.append(e.code)
+    ts = [threading.Thread(target=one) for _ in range(5)]
     for t in ts:
         t.start()
     for t in ts:
         t.join()
-    assert len(live) == 5 and peak[0] <= 2
+    assert peak[0] <= 2 and len(live) == len(read) >= 1
+    assert len(read) + len(busy) == 5 and set(busy) <= {"BUSY"}
 
 
 def slow_book(path: Path) -> Path:
@@ -411,7 +420,7 @@ def test_reader_stops_itself_at_its_own_deadline(tmp_path):
     r = subprocess.run([sys.executable, "-c", files._CHILD_CODE, src, str(p), str(out),
                         str(files.XLSX_MEMORY_BYTES), "2", str(os.getpid())], timeout=60)
     assert time.monotonic() - t < 15
-    assert r.returncode in (88, -signal.SIGALRM, -signal.SIGXCPU) and not out.exists()
+    assert r.returncode == -signal.SIGALRM and not out.exists()
 
 
 def test_normal_10000_by_300_export_reads_under_the_real_memory_cap(tmp_path, procs):

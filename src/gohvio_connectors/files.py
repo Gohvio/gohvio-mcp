@@ -195,12 +195,12 @@ def read_file(path_str: str, obj: str, allowed_roots: Sequence[Path], label: str
 log = logging.getLogger(__name__)
 
 # At most this many readers run at once (each may use XLSX_MEMORY_BYTES). A further
-# read waits for a free slot for up to XLSX_TIME_LIMIT_S, then is refused.
+# read is refused at once with BUSY, as a tool call is when the server is full.
 XLSX_MAX_READERS = 2
 _READERS = threading.BoundedSemaphore(XLSX_MAX_READERS)
 
 _EXIT_IMPORT = 87     # the reader could not import its own code
-_EXIT_STOPPED = 88    # the reader stopped itself: server gone, or its own deadline passed
+_EXIT_STOPPED = 88    # the reader stopped itself: the server that started it is gone
 _CHILD_ENV_KEYS = ("PATH", "HOME", "TMP", "TEMP", "TMPDIR", "SYSTEMROOT", "LANG", "LANGUAGE",
                    "PYTHONPATH", "PYTHONHOME")
 
@@ -261,9 +261,9 @@ def read_xlsx(p: Path) -> pd.DataFrame:
     child process that is killed at XLSX_TIME_LIMIT_S or when it passes XLSX_MEMORY_BYTES.
     String cells come back already cut to MAX_CELL_CHARS, the cut canonicalise makes anyway."""
     name = p.name
-    if not _READERS.acquire(timeout=XLSX_TIME_LIMIT_S):
-        raise ConnectorError("RATE_LIMITED", f"{name} was not read: {XLSX_MAX_READERS} other spreadsheets are "
-                             "being read right now. Nothing was changed.", "Try again in a minute.")
+    if not _READERS.acquire(blocking=False):
+        raise ConnectorError("BUSY", f"Gohvio MCP is still working on {XLSX_MAX_READERS} other spreadsheets, "
+                             f"so {name} was not read. Nothing was changed.", "Try again in a minute.")
     try:
         return _read_xlsx_in_child(p, name)
     finally:
@@ -344,17 +344,16 @@ def _label_in(t: List[Any]) -> Any:
     return {"f": float, "dt": datetime.fromisoformat, "d": date.fromisoformat}.get(kind, lambda x: x)(v)
 
 
-def _watch(limit: int, deadline_s: int, parent: int) -> None:
+def _watch(limit: int, parent: int) -> None:
     """Exit when this process's peak resident memory passes `limit` (works where RLIMIT_AS is
-    not enforced, macOS; checked every 20 ms, so one large allocation can overshoot), when the
-    server that started it (pid `parent`) is gone, or when `deadline_s` has passed."""
+    not enforced, macOS; checked every 20 ms, so one large allocation can overshoot) or when the
+    server that started it (pid `parent`) is gone. The deadline is SIGALRM's (_hard_limits)."""
     import resource
     scale = 1 if sys.platform == "darwin" else 1024  # ru_maxrss: bytes on macOS, KB on Linux
-    end = time.monotonic() + deadline_s
 
     def run() -> None:
         while True:
-            if os.getppid() != parent or time.monotonic() > end:
+            if os.getppid() != parent:
                 os._exit(_EXIT_STOPPED)
             if resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * scale > limit:
                 os._exit(_EXIT_MEMORY)
@@ -364,10 +363,9 @@ def _watch(limit: int, deadline_s: int, parent: int) -> None:
 
 def _hard_limits(mem_limit: int, deadline_s: int) -> None:
     """Kernel-enforced limits, set after the imports so they guard the parse, not start-up.
-    SIGALRM and SIGXCPU kill the process even when Python code cannot run."""
+    SIGALRM kills the process even when Python code cannot run."""
     import resource
     signal.alarm(deadline_s)
-    resource.setrlimit(resource.RLIMIT_CPU, (deadline_s, deadline_s + 5))
     if sys.platform.startswith("linux"):
         resource.setrlimit(resource.RLIMIT_AS, (mem_limit, mem_limit))
 
@@ -449,7 +447,7 @@ def _write_result(res: Dict[str, Any], out: str) -> None:
 def _xlsx_child(path: str, out: str, mem_limit: int, deadline_s: int, parent: int) -> None:
     """Entry point of the reading process. Writes one JSON result file; never pickles."""
     try:
-        _watch(mem_limit, deadline_s, parent)
+        _watch(mem_limit, parent)
         _hard_limits(mem_limit, deadline_s)
     except (ImportError, AttributeError, ValueError, OSError):  # Windows: the parent's time limit applies
         pass
