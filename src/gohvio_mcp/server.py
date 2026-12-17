@@ -72,11 +72,12 @@ def build(home: Path, connector_factory: Optional[Callable[[str], Any]] = None, 
     extra: dict[str, Any] = {}
     if owner_auth is not None:
         from gohvio_mcp import online
+        chat.approval_url = owner_auth.public_url + "/approve"  # online: a person approves there (D1 = A)
         extra = {"auth_server_provider": owner_auth, "auth": online.settings(owner_auth.public_url)}
     mcp = MCPServer(name="gohvio-mcp", title="Gohvio MCP", version=VERSION, instructions=INSTRUCTIONS,
                     website_url="https://gohvio.io", **extra)
     if owner_auth is not None:
-        online.add_routes(mcp, owner_auth)
+        online.add_routes(mcp, owner_auth, engine)
 
     def publish(result: Result) -> CallToolResult:
         # Text is the summary. The same payload is not copied into the text block:
@@ -162,13 +163,14 @@ def build(home: Path, connector_factory: Optional[Callable[[str], Any]] = None, 
     @mcp.tool(annotations=RULES)
     async def approve_guardrails(rule_ids: List[str], approved_by: str) -> PublishedResult:
         """Approve draft guardrails so Gohvio MCP applies them. Call only after the user has seen the rules and said, in
-        this chat, that they approve them; approved_by is the name the user gives, never one you choose."""
+        this chat, that they approve them; approved_by is the name the user gives, never one you choose. Online it
+        returns a link for the user to approve with the owner key."""
         return await run(lambda: engine.approve_guardrails(rule_ids, approved_by))
 
     @mcp.tool(annotations=RULES_REMOVE)
     async def remove_guardrails(rule_ids: List[str]) -> PublishedResult:
         """Remove guardrails added in the chat (drafts or approved). Never changes business/guardrails.yaml or any
-        source system."""
+        source system. Online, approved ones only via the link it returns."""
         return await run(lambda: engine.remove_guardrails(rule_ids))
 
     # ---------------------------- resources ----------------------------

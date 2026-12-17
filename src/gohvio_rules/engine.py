@@ -19,7 +19,7 @@ from .instance import Instance, InstanceError
 from .knowledge import DECLINED, Knowledge, KnowledgeError, Term, approve_question, has_approver_value, show, load as load_knowledge, _community
 from .safety import NOTHING_CHANGED, SAFETY_RULES, clip, scan_untrusted
 
-VERSION = "0.2.1"
+VERSION = "0.2.4"
 MAX_CHECK_SOURCES = 4  # check_guardrails: sources read in one call
 _CORE_COMMIT_FILE = Path(__file__).resolve().parent.parent / "gohvio_core" / "SOURCE_COMMIT"
 
@@ -239,7 +239,9 @@ class GohvioEngine:
             drafts = self.chat.drafts()
             if drafts:
                 q.append(f"{len(drafts)} guardrail(s) added in the chat are drafts and are not applied. "
-                         "To apply them, approve them with approve_guardrails and your name.")
+                         + ("To apply them, call approve_guardrails for a one-time link where you approve them with "
+                            "the owner key." if self.chat.approval_url else
+                            "To apply them, approve them with approve_guardrails and your name."))
             if not kn.definitions.terms:
                 q.append("This business has no definitions yet. Add its terms (ARR, Customer, ...) to "
                          "business/definitions.yaml; the demo installation shows the format.")
@@ -706,7 +708,7 @@ class GohvioEngine:
     # ---------- 9. guardrails added in the chat ----------
     def _chat_rows(self, entries: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         return [{"rule_id": e.get("rule_id"), "status": e.get("status"), "approved_by": e.get("approved_by", ""),
-                 "rule": chat_gr.describe(e.get("rule") or {}), "from_text": e.get("from_text", ""),
+                 "approved_how": chat_gr.approved_how(e), "rule": chat_gr.describe(e.get("rule") or {}), "from_text": e.get("from_text", ""),
                  "gohvio_format": e.get("rule")} for e in entries]
 
     def add_guardrails(self, text: str) -> Result:
@@ -736,7 +738,9 @@ class GohvioEngine:
             q = []
             if new:
                 q.append("Do these guardrails say what you mean? If yes, who approves them? Gohvio MCP applies a guardrail "
-                         "only after approve_guardrails is called with its rule_id and the approver's name.")
+                         + ("only after a person approves it with the owner key on the link approve_guardrails gives."
+                            if self.chat.approval_url else
+                            "only after approve_guardrails is called with its rule_id and the approver's name."))
             if not entries:
                 q.append("No line was read as a guardrail. Write each one as a sentence such as \"Closed Won deals must "
                          "have an amount above 0\" or \"Every account must have an industry\", or use Gohvio's "
@@ -749,30 +753,91 @@ class GohvioEngine:
         return self._run("add_guardrails", {"text": text}, go)
 
     def approve_guardrails(self, rule_ids: List[str], approved_by: str) -> Result:
-        """Approve chat guardrails the user has seen and confirmed. Only these are applied."""
+        """Approve chat guardrails the user has seen and confirmed. Only these are applied. Online, nothing is
+        approved here: the result is a one-time link to the owner's page (D1 = A, Emily, 15 Dec 2026)."""
         def go() -> Result:
-            done, missing, already = self.chat.approve(list(rule_ids)[:chat_gr.MAX_RULES], approved_by)
+            ids = list(rule_ids)[:chat_gr.MAX_RULES]
+            if self.chat.approval_url:
+                return self._owner_link("approve_guardrails", "approve", ids)
+            done, missing, already = self.chat.approve(ids, approved_by)
             _ = self.kn  # reload, so this result records the fingerprint that now includes them
             q = [f"No chat guardrail with rule_id {', '.join(missing)}. Run get_business_context to see the drafts."] \
                 if missing else []
-            summary = (f"{len(done)} guardrail(s) approved by {show(approved_by)}; Gohvio MCP applies them from now on in "
-                       "check_guardrails, identify_discrepancies, reconcile_metrics and investigate_discrepancy. " if done else
-                       "No guardrail was approved. ")
-            summary += "".join(f"{e['rule_id']} was already approved by {show(e.get('approved_by', ''))}; "
-                               "that approval is kept. " for e in already) + self.chat.persistence()
+            summary = (f"{len(done)} guardrail(s) approved in chat by {show(approved_by)}; Gohvio MCP applies them from "
+                       "now on in check_guardrails, identify_discrepancies, reconcile_metrics and investigate_discrepancy. "
+                       if done else "No guardrail was approved. ")
+            summary += "".join(f"{e['rule_id']} was already approved by {show(e.get('approved_by', ''))} "
+                               f"({chat_gr.approved_how(e)}); that approval is kept. " for e in already) \
+                + self.chat.persistence()
             return self._base("approve_guardrails", "needs_clarification" if q else "ok", summary, questions=q,
                               data={"guardrails": self._chat_rows(done), "saved": self.chat.persistence()},
                               versions=self.versions())
         return self._run("approve_guardrails", {"rule_ids": list(rule_ids), "approved_by": approved_by}, go)
 
     def remove_guardrails(self, rule_ids: List[str]) -> Result:
-        """Remove guardrails added in the chat (drafts or approved). guardrails.yaml is never changed."""
+        """Remove guardrails added in the chat (drafts or approved). guardrails.yaml is never changed. Online, an
+        approved rule is not removed here: the result is a one-time link to the owner's page."""
         def go() -> Result:
-            removed, missing = self.chat.remove(list(rule_ids)[:chat_gr.MAX_RULES])
+            ids = list(rule_ids)[:chat_gr.MAX_RULES]
+            online = bool(self.chat.approval_url)
+            removed, missing = self.chat.remove(ids, drafts_only=online)
             _ = self.kn
             q = [f"No chat guardrail with rule_id {', '.join(missing)}."] if missing else []
-            return self._base("remove_guardrails", "needs_clarification" if q else "ok",
-                              f"{len(removed)} chat guardrail(s) removed. Rules in business/guardrails.yaml are "
-                              "changed only by editing that file.", questions=q, data={"removed": removed},
-                              versions=self.versions())
+            summary = (f"{len(removed)} chat guardrail(s) removed. Rules in business/guardrails.yaml are "
+                       "changed only by editing that file.")
+            if online:
+                link = self.chat.make_link("remove", ids)
+                if link:
+                    linked = self._owner_link("remove_guardrails", "remove", [i for i in ids if i not in removed], link)
+                    linked.summary = f"{len(removed)} draft guardrail(s) removed. " + linked.summary
+                    linked.data["removed"] = removed
+                    return linked
+            return self._base("remove_guardrails", "needs_clarification" if q else "ok", summary, questions=q,
+                              data={"removed": removed}, versions=self.versions())
         return self._run("remove_guardrails", {"rule_ids": list(rule_ids)}, go)
+
+    def _owner_link(self, tool: str, action: str, ids: List[str], link: Optional[Dict[str, Any]] = None) -> Result:
+        """Online: a one-time link where a person approves (or removes approved) guardrails with the owner key."""
+        known = {e.get("rule_id"): e for e in self.chat.entries() if isinstance(e, dict)}
+        link = link or self.chat.make_link(action, ids)
+        missing = [i for i in dict.fromkeys(ids) if i not in known]
+        q = [f"No chat guardrail with rule_id {', '.join(missing)}. Run get_business_context to see them."] \
+            if missing else []
+        verb = "approved" if action == "approve" else "removed"
+        if link is None:
+            skip = [i for i in dict.fromkeys(ids) if i in known]
+            why = ("they are already approved" if action == "approve" else "they are drafts or not saved")
+            summary = f"Nothing to {action} with the owner key" + (f" ({', '.join(skip)}: {why})" if skip else "") + "."
+            return self._base(tool, "needs_clarification" if q else "ok", summary, questions=q,
+                              data={"guardrails": self._chat_rows([known[i] for i in skip])})
+        n = len(link["entries"])
+        summary = (f"Nothing is {verb} yet. On this online server a person {action}s guardrails with the owner key, "
+                   f"not the chat. Give the user this link (works once, for {link['minutes']} minutes): {link['url']} "
+                   f"It shows the {n} rule(s) and fingerprint {link['fingerprint'][:16]}; they enter the owner key and "
+                   "their name. If the rules change before then, the link refuses.")
+        q.append(f"Open {link['url']} to {action} {n} guardrail(s) with the owner key.")
+        return self._base(tool, "needs_clarification", summary, questions=q,
+                          approval=Approval(required=True, note=f"Nothing was {verb}. A person {action}s on the owner's "
+                                            "page with the owner key."),
+                          data={"approval_link": link["url"], "link_expires_in_minutes": link["minutes"],
+                                "fingerprint": link["fingerprint"], "guardrails": self._chat_rows(link["entries"]),
+                                "saved": self.chat.persistence()})
+
+    def owner_decision(self, token: str, shown_fingerprint: str, approved_by: str) -> Result:
+        """The owner's page, after the right owner key: approve (or remove) exactly the rules the link showed.
+        Audited like a tool call. Never touches business/guardrails.yaml or a source system."""
+        def go() -> Result:
+            out = self.chat.use_link(token, shown_fingerprint, approved_by)
+            _ = self.kn
+            ids = [e["rule_id"] for e in out["entries"]]
+            if out["action"] == "approve":
+                summary = (f"{len(ids)} guardrail(s) approved with the owner key by {show(out['by'])}; Gohvio MCP "
+                           "applies them from now on.")
+                data = {"guardrails": self._chat_rows(out["entries"]), "fingerprint": out["fingerprint"]}
+            else:
+                summary = f"{len(ids)} approved guardrail(s) removed with the owner key by {show(out['by'])}."
+                data = {"removed": ids, "removed_by": out["by"], "fingerprint": out["fingerprint"]}
+            return self._base(f"{out['action']}_guardrails_owner_page", "ok", summary, data=data,
+                              versions=self.versions())
+        # the link's token is never written to the audit, only who decided and on which rules
+        return self._run("owner_approval_page", {"approved_by": approved_by, "fingerprint": shown_fingerprint}, go)

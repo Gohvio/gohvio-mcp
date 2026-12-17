@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.4 (not yet tagged)
+
+**Online, a person approves guardrails, not the AI app** (Hulk's review F3 and F3b; Emily's decision D1 = A, 15 Dec 2026). Local (stdio) approval is unchanged.
+
+- Online, `approve_guardrails` no longer approves. The rules stay drafts and the tool returns a one-time link to `/approve` on your own server. The page shows the exact rules and a fingerprint of them; you enter the owner key and your name, and click Approve. The approval records your name, the fingerprint and the time.
+- The link works once, for 15 minutes. Three wrong owner keys end it. If any of the rules changes after the link was made (edited, removed, added back), the page refuses and nothing is approved. The form only works from the page itself.
+- Online, removing an approved rule goes through the same page: `remove_guardrails` removes drafts at once and returns a link for approved rules, which stay applied until you remove them there.
+- Every guardrail list (`get_business_context`, `check_guardrails`, `identify_discrepancies`, the tools' own results and the `gohvio://guardrails` resource) now says how each rule was approved: `approved_how` is "approved in chat", "approved with the owner key" or "in business/guardrails.yaml". Rules approved before this version read "approved in chat".
+- Page decisions are written to the audit log like a tool call (`owner_approval_page`). The link's token is never written; only its hash is kept, in `approval_links.json` in the state folder.
+
+**If you already run Gohvio MCP online:** rules you approved in the chat stay approved and are labelled "approved in chat". New approvals need the owner key.
+
 ## 0.2.1 (not yet tagged)
 
 **Online sign-in is harder to misuse** (Hulk's review, 15 Dec 2026). Local (stdio) use is unchanged.

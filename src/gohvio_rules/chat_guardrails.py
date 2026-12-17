@@ -6,7 +6,10 @@ amount above 0", "Every account must have an industry"). A line that matches no 
 shown back as not understood; nothing is guessed.
 
 A guardrail added here is a draft. It is applied only after the user approves it and names
-who approved it (`approved_by`), the same model as business definitions. A line that reads
+who approved it (`approved_by`), the same model as business definitions. Online (D1 = A, Emily,
+15 Dec 2026) the chat cannot approve, or remove an approved rule: the tool returns a one-time link
+to the owner's /approve page, where a person enters the owner key and their name, and the decision
+is bound to a fingerprint of the exact rules shown. Every approval records how it was given. A line that reads
 like an instruction is flagged, kept as data, and never becomes a rule.
 
 Drafts and approvals are saved in one JSON file in the state folder. They survive a
@@ -20,6 +23,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import tempfile
 import threading
 import time
@@ -49,6 +53,11 @@ MAX_NOT_READ = 30       # lines listed back as not understood (all are counted)
 MAX_LINE = 1_000        # characters in one sentence; a longer line is not read (Hulk: regex time)
 MAX_RULE_BYTES = 8_000  # one rule in Gohvio's format, as JSON
 FILE_NAME = "chat_guardrails.json"
+LINKS_FILE = "approval_links.json"  # online only: one-time approval links, stored as hashes
+LINK_TTL = 900                      # an approval link works for 15 minutes, once
+MAX_LINKS = 50                      # open links kept; the oldest make room
+TRIES_PER_LINK = 3                  # wrong owner keys before a link stops working
+HOW = {"chat": "approved in chat", "owner_key": "approved with the owner key"}
 
 OBJECT_WORDS = {
     "deal": "deal", "deals": "deal", "opportunity": "deal", "opportunities": "deal",
@@ -96,6 +105,33 @@ _NOT_A_FIELD = {"or", "and", "that", "which", "no", "not", "in", "of", "minimum"
 # approved_by from the chat must name a person, not the AI app or a placeholder (Dr Strange, 14 Dec 2026)
 _NOT_A_PERSON = {"claude", "ai", "assistant", "the_assistant", "chatgpt", "gpt", "gemini", "copilot", "lumi", "gohvio", "gohvio_mcp", "me",
                  "user", "the_user", "owner", "admin", "unknown", "n_a", "na", "none", "approved", "yes"}
+
+
+def check_approver(approved_by: str) -> None:
+    if not has_approver_value(approved_by) or norm_header(approved_by) in _NOT_A_PERSON:
+        raise ChatGuardrailError("approved_by is empty or not a name.",
+                                 "Ask the user who approves these guardrails and pass that name as approved_by.")
+
+
+def approved_how(entry: Dict[str, Any]) -> str:
+    """How an approved chat guardrail was approved, in words; "" for a draft. Entries saved before
+    0.2.4 have no approved_how: they were approved in the chat."""
+    if entry.get("status") != "approved":
+        return ""
+    return HOW.get(entry.get("approved_how") or "chat", HOW["chat"])
+
+
+def fingerprint(action: str, entries: List[Dict[str, Any]]) -> str:
+    """The hash of exactly what an approval link shows: the action and each rule's id, status, approver
+    and full body. Any change to any of them after the link was made gives a different fingerprint."""
+    shown = sorted(({"rule_id": e.get("rule_id"), "status": e.get("status"), "approved_by": e.get("approved_by", ""),
+                     "rule": e.get("rule")} for e in entries), key=lambda x: str(x["rule_id"]))
+    body = json.dumps({"action": action, "rules": shown}, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(body.encode()).hexdigest()
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
 
 
 def _plain_value(v: Any) -> bool:
@@ -404,18 +440,25 @@ def local_state_dir(home: Path) -> Path:
 class ChatGuardrails:
     """Drafts and approved chat guardrails for one installation, in `<state_dir>/chat_guardrails.json`."""
 
-    def __init__(self, state_dir: Path, volume: bool, online: bool, now=time.time):
+    def __init__(self, state_dir: Path, volume: bool, online: bool, now=time.time,
+                 approval_url: Optional[str] = None):
+        """`approval_url`: the owner's /approve page (online mode). When set, the chat cannot approve a
+        guardrail or remove an approved one; it gets a one-time link to that page instead."""
         self.dir = Path(state_dir)
         self.path = self.dir / FILE_NAME
+        self.links_path = self.dir / LINKS_FILE
         self.volume, self.online, self._now = volume, online, now
+        self.approval_url = approval_url
         self._lock = threading.Lock()
 
     @classmethod
-    def from_env(cls, home: Path, env: Dict[str, str], online: bool) -> "ChatGuardrails":
+    def from_env(cls, home: Path, env: Dict[str, str], online: bool,
+                 approval_url: Optional[str] = None) -> "ChatGuardrails":
         state = setting("STATE_DIR", env)
         if state:
-            return cls(Path(state), volume=True, online=online)
-        return cls(Path(home).expanduser() / ".online" if online else local_state_dir(home), volume=False, online=online)
+            return cls(Path(state), volume=True, online=online, approval_url=approval_url)
+        return cls(Path(home).expanduser() / ".online" if online else local_state_dir(home), volume=False,
+                   online=online, approval_url=approval_url)
 
     def persistence(self) -> str:
         """Where the chat guardrails are kept, and whether they survive a redeploy."""
@@ -451,16 +494,16 @@ class ChatGuardrails:
         out = data.get("entries") if isinstance(data, dict) else None
         return out if isinstance(out, list) else []
 
-    def approved_rules(self) -> List[Tuple[Rule, str]]:
-        """(rule, approved_by) for approved entries only: the rules Gohvio MCP applies. A draft is never
-        applied, and neither is an entry that no longer loads."""
+    def approved_rules(self) -> List[Tuple[Rule, str, str]]:
+        """(rule, approved_by, how it was approved) for approved entries only: the rules Gohvio MCP applies.
+        A draft is never applied, and neither is an entry that no longer loads."""
         out = []
         for e in self.entries():
             who = e.get("approved_by", "") if isinstance(e, dict) else ""
             if isinstance(e, dict) and e.get("status") == "approved" and has_approver_value(who):
                 r, _ = _validated(e.get("rule") or {})
                 if r is not None and r.rule_id == e.get("rule_id"):
-                    out.append((r, who))
+                    out.append((r, who, approved_how(e)))
         return out
 
     def drafts(self) -> List[Dict[str, Any]]:
@@ -524,10 +567,12 @@ class ChatGuardrails:
             return shown, already
 
     def approve(self, rule_ids: List[str], approved_by: str) -> Tuple[List[Dict[str, Any]], List[str], List[Dict[str, Any]]]:
-        """(newly approved, unknown ids, already approved). An approval is never overwritten."""
-        if not has_approver_value(approved_by) or norm_header(approved_by) in _NOT_A_PERSON:
-            raise ChatGuardrailError("approved_by is empty or not a name.",
-                                     "Ask the user who approves these guardrails and pass that name as approved_by.")
+        """Approval in the chat (stdio). (newly approved, unknown ids, already approved). An approval is never
+        overwritten. Refused when this server has an owner approval page: online, a person approves there."""
+        if self.approval_url:
+            raise ChatGuardrailError("On this online server guardrails are approved on the owner's approval page, "
+                                     "not in the chat.", "Call approve_guardrails to get a one-time link for the user.")
+        check_approver(approved_by)
         with self._locked():
             entries = self.entries()
             by_id = {e.get("rule_id"): e for e in entries}
@@ -541,21 +586,128 @@ class ChatGuardrails:
                     already.append(e)
                     continue
                 e.update(status="approved", approved_by=" ".join(approved_by.split())[:80],
-                         approved_at=int(self._now()))
+                         approved_at=int(self._now()), approved_how="chat")
                 done.append(e)
             if done:
                 self._save(entries)
             return done, missing, already
 
-    def remove(self, rule_ids: List[str]) -> Tuple[List[str], List[str]]:
+    def remove(self, rule_ids: List[str], drafts_only: bool = False) -> Tuple[List[str], List[str]]:
+        """(removed, unknown ids). `drafts_only`: an approved rule is kept (online, it is removed on the owner's page)."""
         with self._locked():
             entries = self.entries()
             ids = set(rule_ids)
+            if drafts_only:
+                ids -= {e.get("rule_id") for e in entries if e.get("status") == "approved"}
             kept = [e for e in entries if e.get("rule_id") not in ids]
             removed = [e["rule_id"] for e in entries if e.get("rule_id") in ids]
             if removed:
                 self._save(kept)
-            return removed, sorted(ids - set(removed))
+            return removed, sorted(ids - set(removed) - {e.get("rule_id") for e in entries})
+
+    # -------------------------------------------------------------- owner approval links (online)
+    def _links(self) -> Dict[str, Dict[str, Any]]:
+        try:
+            data = json.loads(self.links_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        now = self._now()
+        return {h: v for h, v in data.items() if isinstance(v, dict) and v.get("expires_at", 0) > now} \
+            if isinstance(data, dict) else {}
+
+    def _save_links(self, links: Dict[str, Dict[str, Any]]) -> None:
+        fd, tmp = tempfile.mkstemp(dir=self.dir, prefix=".approval_links.", suffix=".tmp")  # 0600, unique
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(links, f)
+            os.replace(tmp, self.links_path)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+            raise
+
+    @staticmethod
+    def _shown(action: str, entries: List[Dict[str, Any]], rule_ids: List[str]) -> List[Dict[str, Any]]:
+        """The entries a link is about: drafts to approve, or approved rules to remove."""
+        ids = set(rule_ids)
+        want = (lambda e: e.get("status") == "approved") if action == "remove" else \
+            (lambda e: e.get("status") != "approved")
+        return [e for e in entries if isinstance(e, dict) and e.get("rule_id") in ids and want(e)]
+
+    def make_link(self, action: str, rule_ids: List[str]) -> Optional[Dict[str, Any]]:
+        """A one-time link to the owner's page for `action` ("approve" drafts, "remove" approved rules), bound to
+        the fingerprint of the rules it shows. None when none of `rule_ids` can take that action. Only the hash of
+        the link's token is saved."""
+        if not self.approval_url:
+            raise ChatGuardrailError("This server has no owner approval page.", "Run it online with an owner key.")
+        with self._locked():
+            shown = self._shown(action, self.entries(), rule_ids)
+            if not shown:
+                return None
+            fp = fingerprint(action, shown)
+            token = secrets.token_urlsafe(32)
+            links = self._links()
+            for h, _ in sorted(links.items(), key=lambda kv: kv[1]["expires_at"])[:max(0, len(links) - MAX_LINKS + 1)]:
+                del links[h]
+            expires = int(self._now()) + LINK_TTL
+            links[_token_hash(token)] = {"action": action, "rule_ids": [e["rule_id"] for e in shown],
+                                         "fingerprint": fp, "expires_at": expires, "tries": 0}
+            self._save_links(links)
+        return {"url": f"{self.approval_url}?link={token}", "fingerprint": fp, "entries": shown,
+                "expires_at": expires, "minutes": LINK_TTL // 60}
+
+    def open_link(self, token: str) -> Optional[Dict[str, Any]]:
+        """What a link shows: action, the rules as they are now, the fingerprint made with the link, and whether
+        the rules changed since. None when the link is unknown, used or expired."""
+        link = self._links().get(_token_hash(token)) if token else None
+        if link is None:
+            return None
+        shown = self._shown(link["action"], self.entries(), link["rule_ids"])
+        changed = len(shown) != len(link["rule_ids"]) or fingerprint(link["action"], shown) != link["fingerprint"]
+        return {**link, "entries": shown, "changed": changed}
+
+    def wrong_key(self, token: str) -> bool:
+        """Count a wrong owner key on this link. False when the link has now stopped working."""
+        with self._locked():
+            links = self._links()
+            link = links.get(_token_hash(token))
+            if link is None:
+                return False
+            link["tries"] += 1
+            alive = link["tries"] < TRIES_PER_LINK
+            if not alive:
+                del links[_token_hash(token)]
+            self._save_links(links)
+            return alive
+
+    def use_link(self, token: str, shown_fingerprint: str, approved_by: str) -> Dict[str, Any]:
+        """Carry out a link after the right owner key: once, and only if the rules are exactly the ones shown
+        (`shown_fingerprint`, from the page's form) and made with the link. The link is used up either way."""
+        check_approver(approved_by)
+        name = " ".join(approved_by.split())[:80]
+        with self._locked():
+            links = self._links()
+            link = links.pop(_token_hash(token), None)
+            if link is None:
+                raise ChatGuardrailError("This approval link was used or has expired.",
+                                         "Ask for a new one in your AI app.")
+            self._save_links(links)
+            entries = self.entries()
+            shown = self._shown(link["action"], entries, link["rule_ids"])
+            if len(shown) != len(link["rule_ids"]) or not secrets.compare_digest(str(shown_fingerprint).encode(), link["fingerprint"].encode()) \
+                    or fingerprint(link["action"], shown) != link["fingerprint"]:
+                raise ChatGuardrailError("The rules changed after this link was made, so nothing was "
+                                         f"{'approved' if link['action'] == 'approve' else 'removed'}.",
+                                         "Check the rules in your AI app and ask for a new link.")
+            ids = set(link["rule_ids"])
+            if link["action"] == "approve":
+                for e in shown:
+                    e.update(status="approved", approved_by=name, approved_at=int(self._now()),
+                             approved_how="owner_key", approval_fingerprint=link["fingerprint"])
+                self._save(entries)
+            else:
+                self._save([e for e in entries if e.get("rule_id") not in ids])
+        return {"action": link["action"], "entries": shown, "fingerprint": link["fingerprint"], "by": name}
 
 
 def describe(rule: Dict[str, Any]) -> str:

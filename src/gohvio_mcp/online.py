@@ -4,6 +4,10 @@ The server is for one owner. Any MCP app (ChatGPT, Claude, ...) connects with OA
 registers itself, the owner signs in once on /login with the owner key (GOHVIO_MCP_OWNER_KEY), and
 the app gets a token. Without the owner key nobody gets a token, so nobody can call a tool.
 
+Online, guardrails are approved by a person, not the AI app (D1 = A, Emily, 15 Dec 2026): approve_guardrails
+and removing an approved rule return a one-time link to /approve, where the owner enters the owner key and
+their name, and the decision is bound to a fingerprint of the exact rules shown.
+
 Nothing here sends data anywhere: tokens live in this server's state folder, stored only as
 hashes, and the business's data stays on its own server and CRM.
 """
@@ -258,6 +262,9 @@ class OwnerAuth:
                           refresh_token=refresh, scope=" ".join(scopes))
 
     # --- owner sign-in page ------------------------------------------------------------------
+    def is_owner_key(self, key: str) -> bool:
+        return hmac.compare_digest(key.encode(), self._key)
+
     def check_owner_key(self, request_id: str, key: str) -> Optional[str]:
         """None if the key is right; otherwise why sign-in failed. After TRIES_PER_SIGN_IN wrong keys
         that sign-in link stops working. Nothing is locked for everyone, so a stranger cannot keep
@@ -337,7 +344,57 @@ your CRM or files.</p>
     return HTMLResponse(body, headers=_headers(origin))
 
 
-def add_routes(mcp: Any, auth: OwnerAuth) -> None:
+GONE = "This approval link was used or has expired. Ask for a new one in your AI app."
+CHANGED = ("The guardrails changed after this link was made, so nothing can be approved or removed with it. "
+           "Check them in your AI app and ask for a new link.")
+
+
+def _approve_page(view: Dict[str, Any], token: str, message: str = "") -> HTMLResponse:
+    """The owner's approval page: the exact rules, their fingerprint, the owner key and the approver's name."""
+    from gohvio_rules.chat_guardrails import approved_how, describe
+    e = html.escape
+    removing = view["action"] == "remove"
+    verb = "Remove" if removing else "Approve"
+    rows = "".join(
+        f"<li style=\"margin:.6rem 0\"><code>{e(str(x.get('rule_id')))}</code> ({e(str((x.get('rule') or {}).get('severity', 'error')))})"
+        f"<br><b>{e(describe(x.get('rule') or {}))}</b>"
+        + (f"<br><small>From: {e(str(x.get('from_text', '')))}</small>" if x.get("from_text") else "")
+        + (f"<br><small>Approved by {e(str(x.get('approved_by', '')))}, {e(approved_how(x))}</small>" if removing else "")
+        + "</li>" for x in view["entries"])
+    what = ("These approved guardrails stop being applied once you remove them."
+            if removing else "Gohvio MCP applies these guardrails to every check once you approve them.")
+    note = f'<p style="color:#b00020">{e(message)}</p>' if message else ""
+    body = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>{verb} guardrails: Gohvio MCP</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="font-family:system-ui,sans-serif;max-width:40rem;margin:4rem auto;padding:0 1rem">
+<h1 style="font-size:1.4rem">{verb} {len(view["entries"])} guardrail(s)</h1>
+<p>Your AI app asked for this. <b>Only continue if you asked for it just now and these are the rules you mean.</b>
+{e(what)}</p>
+<ol style="padding-left:1.2rem">{rows}</ol>
+<p>Fingerprint of exactly these rules: <code style="word-break:break-all">{e(view["fingerprint"])}</code><br>
+<small>If any rule changes before you click {verb}, nothing is {verb.lower()}d.</small></p>
+{note}<form method="post" action="/approve">
+<input type="hidden" name="link" value="{e(token)}">
+<input type="hidden" name="fingerprint" value="{e(view["fingerprint"])}">
+<label>Your name (recorded as who {verb.lower()}d them)<br><input type="text" name="name" maxlength="80" required
+ autocomplete="name" style="width:100%;padding:.5rem;margin:.5rem 0"></label>
+<label>Owner key (<code>GOHVIO_MCP_OWNER_KEY</code>)<br><input type="password" name="key" autocomplete="current-password"
+ required style="width:100%;padding:.5rem;margin:.5rem 0"></label>
+<button type="submit" style="padding:.5rem 1rem">{verb}</button></form></body></html>"""
+    return HTMLResponse(body, headers=HEADERS)
+
+
+def _cross_site(request: Request, public_url: str) -> bool:
+    """A state change must come from this server's own page: a browser sends Origin (and Sec-Fetch-Site) on a POST."""
+    origin = request.headers.get("origin")
+    if origin and origin != "null":
+        p = urlparse(public_url)
+        if origin.rstrip("/") != f"{p.scheme}://{p.netloc}":
+            return True
+    return request.headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none")
+
+
+def add_routes(mcp: Any, auth: OwnerAuth, engine: Any = None) -> None:
     @mcp.custom_route("/login", methods=["GET", "POST"])
     async def login(request: Request) -> Response:
         if request.method == "GET":
@@ -365,9 +422,57 @@ def add_routes(mcp: Any, auth: OwnerAuth) -> None:
                                      status_code=400, headers=HEADERS)
         return RedirectResponse(target, status_code=302, headers=_headers(app[2]))
 
+    if engine is not None:
+        add_approval_routes(mcp, auth, engine)
+
     @mcp.custom_route("/health", methods=["GET"])
     async def health(request: Request) -> Response:
         return PlainTextResponse("ok")
+
+
+def add_approval_routes(mcp: Any, auth: OwnerAuth, engine: Any) -> None:
+    """/approve: a person approves (or removes approved) chat guardrails with the owner key. GET only shows;
+    every change is a POST carrying the one-time link token, the fingerprint shown and the owner key."""
+    chat = engine.chat
+
+    @mcp.custom_route("/approve", methods=["GET", "POST"])
+    async def approve(request: Request) -> Response:
+        if request.method == "GET":
+            token = request.query_params.get("link", "")
+            view = chat.open_link(token)
+            if view is None:
+                return PlainTextResponse(GONE, status_code=400, headers=HEADERS)
+            if view["changed"]:
+                return PlainTextResponse(CHANGED, status_code=409, headers=HEADERS)
+            return _approve_page(view, token)
+        if _cross_site(request, auth.public_url):
+            return PlainTextResponse("This form only works from this server's own page.", status_code=403, headers=HEADERS)
+        form = await request.form()
+        token, key = str(form.get("link", "")), str(form.get("key", ""))
+        shown, name = str(form.get("fingerprint", "")), str(form.get("name", ""))
+        view = chat.open_link(token)
+        if view is None:
+            return PlainTextResponse(GONE, status_code=400, headers=HEADERS)
+        if not auth.is_owner_key(key):
+            await anyio.sleep(WRONG_KEY_DELAY)
+            if not chat.wrong_key(token):
+                return PlainTextResponse("Too many wrong owner keys for this link. Ask for a new one in your AI app.",
+                                         status_code=400, headers=HEADERS)
+            return _approve_page(view, token, "That owner key is not right.")
+        result = await anyio.to_thread.run_sync(engine.owner_decision, token, shown, name)
+        if result.error is not None:
+            still = chat.open_link(token)
+            if still is not None and not still["changed"]:  # nothing was used up (for example, no name): try again
+                return _approve_page(still, token, f"{result.error.message} {result.error.next_step}".strip())
+            return PlainTextResponse(f"{result.error.message} {result.error.next_step}".strip(),
+                                     status_code=409, headers=HEADERS)
+        e = html.escape
+        body = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>Done: Gohvio MCP</title></head>
+<body style="font-family:system-ui,sans-serif;max-width:40rem;margin:4rem auto;padding:0 1rem">
+<h1 style="font-size:1.4rem">Done</h1><p>{e(result.summary)}</p>
+<p><small>Fingerprint <code style="word-break:break-all">{e(str(result.data.get("fingerprint", "")))}</code>. Audit id
+<code>{e(str(result.audit_id))}</code>. You can close this page and go back to your AI app.</small></p></body></html>"""
+        return HTMLResponse(body, headers=HEADERS)
 
 
 def settings(public_url: str) -> AuthSettings:

@@ -234,11 +234,14 @@ class Knowledge:
     fingerprint: str = ""
     # rule_id -> who approved a guardrail added in the chat. Rules from guardrails.yaml are not in it.
     chat_approved_by: Dict[str, str] = field(default_factory=dict)
+    # rule_id -> how it was approved: "approved in chat" or "approved with the owner key" (online, 0.2.4)
+    chat_approved_how: Dict[str, str] = field(default_factory=dict)
 
     def rule_origin(self, rule_id: str) -> Dict[str, str]:
         if rule_id in self.chat_approved_by:
-            return {"origin": "chat", "approved_by": self.chat_approved_by[rule_id]}
-        return {"origin": "business/guardrails.yaml"}
+            return {"origin": "chat", "approved_by": self.chat_approved_by[rule_id],
+                    "approved_how": self.chat_approved_how.get(rule_id, "approved in chat")}
+        return {"origin": "business/guardrails.yaml", "approved_how": "in business/guardrails.yaml"}
 
     # ---- runtime precedence: safety > approved business > Gohvio default ----
     def business_entries(self, name: str) -> List[Term]:
@@ -454,8 +457,9 @@ def _community() -> Dict[str, Any]:
             "standard_notes": notes, "standard_aliases": aliases}
 
 
-def load(home: Path, chat_rules: Optional[List[Tuple[Rule, str]]] = None) -> Knowledge:
-    """`chat_rules`: (rule, approved_by) for guardrails the user added in the chat and approved.
+def load(home: Path, chat_rules: Optional[List[Tuple[Any, ...]]] = None) -> Knowledge:
+    """`chat_rules`: (rule, approved_by[, how it was approved]) for guardrails the user added in the chat
+    and approved.
     They join the business's guardrails and the rules fingerprint. A rule_id already in
     guardrails.yaml stays the file's."""
     biz = home / "business"
@@ -493,9 +497,10 @@ def load(home: Path, chat_rules: Optional[List[Tuple[Rule, str]]] = None) -> Kno
             h.update(f.relative_to(biz).as_posix().encode())
             h.update(f.read_bytes())
     chat_by: Dict[str, str] = {}
+    chat_how: Dict[str, str] = {r[0].rule_id: r[2] for r in chat_rules or [] if len(r) > 2}
     if chat_rules:
         taken = {r.rule_id for r in guardrails.rules}
-        extra = [(r, who) for r, who in chat_rules if r.rule_id not in taken]
+        extra = [(r, who) for r, who, *_ in chat_rules if r.rule_id not in taken]
         guardrails = Guardrails.model_construct(version=guardrails.version,
                                                 rules=list(guardrails.rules) + [r for r, _ in extra])
         chat_by = {r.rule_id: who for r, who in extra}
@@ -503,7 +508,7 @@ def load(home: Path, chat_rules: Optional[List[Tuple[Rule, str]]] = None) -> Kno
             h.update(b"\0chat\0" + canonical_json([[r.model_dump(exclude_none=True), who] for r, who in extra]).encode())
     return Knowledge(home=home, definitions=definitions, guardrails=guardrails, playbooks=playbooks,
                      community=_community(), problems=problems, fingerprint=h.hexdigest()[:16],
-                     chat_approved_by=chat_by)
+                     chat_approved_by=chat_by, chat_approved_how={k: v for k, v in chat_how.items() if k in chat_by})
 
 
 def _short(e: Exception, raw: Any = None, list_key: str = "", name_key: str = "") -> str:
