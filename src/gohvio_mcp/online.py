@@ -30,6 +30,7 @@ from urllib.parse import urlparse
 from gohvio_rules.settings import setting
 
 import anyio
+import yaml
 from mcp.server.auth.provider import (AccessToken, AuthorizationCode, AuthorizationParams, AuthorizeError,
                                       RefreshToken, RegistrationError, TokenError, construct_redirect_uri)
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
@@ -349,17 +350,24 @@ CHANGED = ("The guardrails changed after this link was made, so nothing can be a
            "Check them in your AI app and ask for a new link.")
 
 
-def _approve_page(view: Dict[str, Any], token: str, message: str = "") -> HTMLResponse:
+def _approve_page(view: Dict[str, Any], token: str, public_url: str, message: str = "") -> HTMLResponse:
     """The owner's approval page: the exact rules, their fingerprint, the owner key and the approver's name."""
     from gohvio_rules.chat_guardrails import approved_how, describe
     e = html.escape
     removing = view["action"] == "remove"
     verb = "Remove" if removing else "Approve"
+    host = urlparse(public_url).netloc
+
+    def text(rule: Dict[str, Any]) -> str:  # the full rule in Gohvio's format: what the fingerprint covers
+        return yaml.safe_dump(rule, sort_keys=False, allow_unicode=True, default_flow_style=False).strip()
+
     rows = "".join(
-        f"<li style=\"margin:.6rem 0\"><code>{e(str(x.get('rule_id')))}</code> ({e(str((x.get('rule') or {}).get('severity', 'error')))})"
-        f"<br><b>{e(describe(x.get('rule') or {}))}</b>"
-        + (f"<br><small>From: {e(str(x.get('from_text', '')))}</small>" if x.get("from_text") else "")
+        f"<li style=\"margin:.6rem 0\">"
+        + (f"<b>{e(str(x.get('from_text', '')))}</b><br><small>Read as: {e(describe(x.get('rule') or {}))}</small>"
+           if x.get("from_text") else f"<b>{e(describe(x.get('rule') or {}))}</b>")
+        + f"<br><code>{e(str(x.get('rule_id')))}</code>, severity: {e(str((x.get('rule') or {}).get('severity', 'error')))}"
         + (f"<br><small>Approved by {e(str(x.get('approved_by', '')))}, {e(approved_how(x))}</small>" if removing else "")
+        + f"<pre style=\"white-space:pre-wrap;background:#f4f4f4;padding:.5rem;font-size:.85rem\">{e(text(x.get('rule') or {}))}</pre>"
         + "</li>" for x in view["entries"])
     what = ("These approved guardrails stop being applied once you remove them."
             if removing else "Gohvio MCP applies these guardrails to every check once you approve them.")
@@ -367,12 +375,16 @@ def _approve_page(view: Dict[str, Any], token: str, message: str = "") -> HTMLRe
     body = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>{verb} guardrails: Gohvio MCP</title>
 <meta name="viewport" content="width=device-width,initial-scale=1"></head>
 <body style="font-family:system-ui,sans-serif;max-width:40rem;margin:4rem auto;padding:0 1rem">
+<p style="font-size:1.1rem;border:2px solid #333;padding:.6rem">This page is on <b>{e(host)}</b><br>
+<small>Only enter your owner key on a page at {e(public_url)}. If the address bar shows anything else, close this page.</small></p>
 <h1 style="font-size:1.4rem">{verb} {len(view["entries"])} guardrail(s)</h1>
+<p>Fingerprint <b style="font-size:1.5rem;font-family:monospace">{e(view["fingerprint"][:16])}</b><br>
+<small>Check it matches the fingerprint your AI app showed you. Full fingerprint of exactly these rules:
+<code style="word-break:break-all">{e(view["fingerprint"])}</code></small></p>
 <p>Your AI app asked for this. <b>Only continue if you asked for it just now and these are the rules you mean.</b>
 {e(what)}</p>
 <ol style="padding-left:1.2rem">{rows}</ol>
-<p>Fingerprint of exactly these rules: <code style="word-break:break-all">{e(view["fingerprint"])}</code><br>
-<small>If any rule changes before you click {verb}, nothing is {verb.lower()}d.</small></p>
+<p><small>If any rule changes before you click {verb}, nothing is {verb.lower()}d.</small></p>
 {note}<form method="post" action="/approve">
 <input type="hidden" name="link" value="{e(token)}">
 <input type="hidden" name="fingerprint" value="{e(view["fingerprint"])}">
@@ -444,7 +456,7 @@ def add_approval_routes(mcp: Any, auth: OwnerAuth, engine: Any) -> None:
                 return PlainTextResponse(GONE, status_code=400, headers=HEADERS)
             if view["changed"]:
                 return PlainTextResponse(CHANGED, status_code=409, headers=HEADERS)
-            return _approve_page(view, token)
+            return _approve_page(view, token, auth.public_url)
         if _cross_site(request, auth.public_url):
             return PlainTextResponse("This form only works from this server's own page.", status_code=403, headers=HEADERS)
         form = await request.form()
@@ -454,16 +466,17 @@ def add_approval_routes(mcp: Any, auth: OwnerAuth, engine: Any) -> None:
         if view is None:
             return PlainTextResponse(GONE, status_code=400, headers=HEADERS)
         if not auth.is_owner_key(key):
+            alive = chat.wrong_key(token)  # counted before any await: parallel guesses each use a try (Hulk P4)
             await anyio.sleep(WRONG_KEY_DELAY)
-            if not chat.wrong_key(token):
+            if not alive:
                 return PlainTextResponse("Too many wrong owner keys for this link. Ask for a new one in your AI app.",
                                          status_code=400, headers=HEADERS)
-            return _approve_page(view, token, "That owner key is not right.")
+            return _approve_page(view, token, auth.public_url, "That owner key is not right.")
         result = await anyio.to_thread.run_sync(engine.owner_decision, token, shown, name)
         if result.error is not None:
             still = chat.open_link(token)
             if still is not None and not still["changed"]:  # nothing was used up (for example, no name): try again
-                return _approve_page(still, token, f"{result.error.message} {result.error.next_step}".strip())
+                return _approve_page(still, token, auth.public_url, f"{result.error.message} {result.error.next_step}".strip())
             return PlainTextResponse(f"{result.error.message} {result.error.next_step}".strip(),
                                      status_code=409, headers=HEADERS)
         e = html.escape
@@ -471,7 +484,8 @@ def add_approval_routes(mcp: Any, auth: OwnerAuth, engine: Any) -> None:
 <body style="font-family:system-ui,sans-serif;max-width:40rem;margin:4rem auto;padding:0 1rem">
 <h1 style="font-size:1.4rem">Done</h1><p>{e(result.summary)}</p>
 <p><small>Fingerprint <code style="word-break:break-all">{e(str(result.data.get("fingerprint", "")))}</code>. Audit id
-<code>{e(str(result.audit_id))}</code>. You can close this page and go back to your AI app.</small></p></body></html>"""
+<code>{e(str(result.audit_id))}</code>. </small></p>
+<p>Tell your AI app it's done; its next check {"no longer uses" if "removed" in result.data else "uses"} them.</p></body></html>"""
         return HTMLResponse(body, headers=HEADERS)
 
 

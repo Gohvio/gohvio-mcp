@@ -111,6 +111,27 @@ def test_the_page_shows_the_exact_rules_and_fingerprint_escaped(site):
     assert cg.describe(_status(chat, "acme_x")["rule"]) in page.text
     assert "<b onmouseover" not in page.text and "&lt;b onmouseover=x&gt;" in page.text
     assert 'name="key"' in page.text and 'name="name"' in page.text and 'method="post"' in page.text
+    assert "<pre" in page.text and "operator: is_not_null" in page.text  # the full rule, in Gohvio's format
+    assert f"Only enter your owner key on a page at {BASE}" in page.text
+    assert r.data["fingerprint"][:16] in page.text and r.data["fingerprint"][:16] in r.summary
+    assert f"Only enter your owner key on a page at {BASE}." in r.summary
+
+
+def test_the_page_shows_a_duplicate_rules_exact_text(site):
+    """Hulk: a duplicate rule's one-liner said "every record must have None None None"."""
+    c, eng, chat, _ = site
+    dup = json.dumps({"rules": [{"rule_id": "x_dup", "name": "Dup", "object": "account", "rule_type": "duplicate",
+                                 "key_columns": ["domain", "name"], "severity": "warning"}]})
+    ids = _draft(eng, dup)
+    page = c.get(_link(eng, ids)[0]).text
+    assert "None" not in page and "no two records may share domain and name" in page
+    assert "rule_type: duplicate" in page and "- domain" in page and "severity: warning" in page
+
+
+def test_the_page_lists_the_owners_own_sentence_first(site):
+    c, eng, chat, _ = site
+    page = c.get(_link(eng, _draft(eng))[0]).text
+    assert page.index(RULE) < page.index("Read as:") and "severity: error" in page and "(error)" not in page
 
 
 def test_a_wrong_key_is_refused_and_three_end_the_link(site):
@@ -140,7 +161,11 @@ def test_the_right_key_and_a_name_approve_once_with_name_hash_and_time(site):
                      "approved_how": "approved with the owner key"}]
     assert _post(c, url, fingerprint=r.data["fingerprint"]).status_code == 400  # single use
     audit = "".join(p.read_text() for p in (eng.inst.home / "audit").glob("*.jsonl"))
-    assert "owner_approval_page" in audit and _token_of(url) not in audit
+    lines = [json.loads(l) for p in (eng.inst.home / "audit").glob("*.jsonl") for l in p.read_text().splitlines()]
+    page = [l for l in lines if l.get("tool") == "owner_page_approve"]
+    assert page and page[-1]["decision"] == {"rule_ids": ids, "fingerprint": r.data["fingerprint"]}
+    assert _token_of(url) not in audit
+    assert "Tell your AI app it's done" in done.text or "Tell your AI app it&#x27;s done" in done.text
 
 
 def test_rules_changed_after_the_link_was_made_are_refused(site):
@@ -156,14 +181,43 @@ def test_rules_changed_after_the_link_was_made_are_refused(site):
     assert _status(chat, ids[0])["status"] == "draft"
 
 
+def _yaml_rule(rid, column):
+    return f"rules:\n  - rule_id: {rid}\n    name: Y\n    object: account\n    column: {column}\n    operator: is_not_null\n"
+
+
 def test_a_rule_removed_and_added_back_after_the_link_is_refused(site):
     c, eng, chat, _ = site
-    ids = _draft(eng) + _draft(eng, "Every deal must have an amount above 0")
+    ids = _draft(eng) + _draft(eng, _yaml_rule("acme_y", "industry"))
     url, r = _link(eng, ids)
     eng.remove_guardrails([ids[1]])  # a draft: removed in the chat, which changes what the link showed
     assert c.get(url).status_code == 409
+    assert _draft(eng, _yaml_rule("acme_y", "country")) == [ids[1]]  # same id back, a different rule
+    assert c.get(url).status_code == 409
     assert _post(c, url, fingerprint=r.data["fingerprint"]).status_code == 409
     assert chat.approved_rules() == []
+
+
+def test_parallel_wrong_keys_each_use_a_try_so_the_right_key_then_is_refused(site, monkeypatch):
+    """Hulk P4: a wrong key is counted before the delay, so guesses sent at once cannot outrun the limit."""
+    import anyio
+    import httpx
+    c, eng, chat, _ = site
+    ids = _draft(eng)
+    url, r = _link(eng, ids)
+    monkeypatch.setattr(online, "WRONG_KEY_DELAY", 0.3)
+    form = {"link": _token_of(url), "fingerprint": r.data["fingerprint"], "name": "Dana Finance"}
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=c.app), base_url=BASE) as ac:
+            async with anyio.create_task_group() as tg:
+                for i in range(10):
+                    tg.start_soon(lambda k: ac.post("/approve", data={**form, "key": k}), f"wrong-{i:02d}" * 4)
+                await anyio.sleep(0.1)  # the wrong keys are all waiting out their delay: now the right one
+                return await ac.post("/approve", data={**form, "key": KEY})
+
+    right = anyio.run(go)
+    assert right.status_code == 400
+    assert _status(chat, ids[0])["status"] == "draft" and chat.approved_rules() == []
 
 
 def test_a_fingerprint_edited_in_the_form_is_refused(site):
@@ -229,6 +283,7 @@ def test_already_approved_rules_get_no_link(site):
     _post(c, _link(eng, ids)[0])
     again = eng.approve_guardrails(ids, "Dana")
     assert "approval_link" not in again.data and "already approved" in again.summary
+    assert again.versions is not None
     assert eng.approve_guardrails(["chat_nope"], "Dana").questions
 
 
@@ -241,6 +296,14 @@ def test_the_chat_cannot_approve_on_an_online_server(site):
 
 
 # ---------------------------------------------------------------- 2.2 remove online
+def test_removing_only_approved_rules_does_not_say_0_drafts_removed(site):
+    c, eng, chat, _ = site
+    keep = _draft(eng)
+    _post(c, _link(eng, keep)[0])
+    _, r = _link(eng, keep, tool="remove")
+    assert "0 draft" not in r.summary and r.data["removed"] == []
+
+
 def test_online_removing_a_draft_stays_in_the_chat(site):
     _, eng, chat, _ = site
     ids = _draft(eng)
@@ -262,6 +325,8 @@ def test_online_removing_an_approved_rule_returns_a_link_and_removes_nothing(sit
     assert _post(c, url, key="nope-" * 8).status_code == 200 and chat.entries()  # wrong key: still there
     done = _post(c, url, name="Sam Ops")
     assert done.status_code == 200 and "removed with the owner key by" in done.text
+    audit = "".join(p.read_text() for p in (eng.inst.home / "audit").glob("*.jsonl"))
+    assert '"owner_page_remove"' in audit
     assert chat.entries() == [] and chat.approved_rules() == []
 
 

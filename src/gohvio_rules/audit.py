@@ -9,7 +9,7 @@ import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 
 def _redact_input(args: Dict[str, Any]) -> Dict[str, Any]:
@@ -27,7 +27,9 @@ def _redact_input(args: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
-def write(home: Path, tool: str, args: Dict[str, Any], result: Dict[str, Any], duration_ms: int) -> str:
+def write(home: Path, tool: str, args: Dict[str, Any], result: Dict[str, Any], duration_ms: int,
+          decision: Optional[Dict[str, Any]] = None) -> str:
+    """`decision`: written as is, for an owner's decision on the approval page (rule ids and fingerprint)."""
     now = datetime.now(timezone.utc)
     safe_args = _redact_input(args)
     input_hash = hashlib.sha256(json.dumps(safe_args, sort_keys=True, default=str).encode()).hexdigest()
@@ -41,6 +43,8 @@ def write(home: Path, tool: str, args: Dict[str, Any], result: Dict[str, Any], d
         "versions": result.get("versions"), "error": (result.get("error") or {}).get("code"),
         "duration_ms": duration_ms,
     }
+    if decision is not None:
+        entry["decision"] = decision
     d = home / "audit"
     if not d.exists():
         d.mkdir(mode=0o700, parents=True)

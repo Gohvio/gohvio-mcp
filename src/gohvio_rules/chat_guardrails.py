@@ -722,6 +722,8 @@ def describe(rule: Dict[str, Any]) -> str:
         return f"{c.get('column')} {ops.get(op, op)}{v}"
 
     obj = rule.get("object")
+    if rule.get("rule_type") == "duplicate":
+        return f"{obj}: no two records may share " + " and ".join(str(k) for k in rule.get("key_columns") or ["?"])
     if rule.get("match") == "any" and rule.get("rule_type", "validation") == "validation" and len(conds) > 1 \
             and all(c.get("operator") in _NEGATE for c in conds[:-1]):
         # a scoped rule (out of scope, or the requirement): shown as the user wrote it (Dr Strange, 14 Dec 2026)

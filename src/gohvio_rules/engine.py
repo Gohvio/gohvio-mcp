@@ -92,7 +92,8 @@ class GohvioEngine:
                         business_rules=f"v{k.definitions.version}/{k.guardrails.version}#{k.fingerprint}",
                         terms=terms or {})
 
-    def _run(self, tool: str, args: Dict[str, Any], fn: Callable[[], Result]) -> Result:
+    def _run(self, tool: str, args: Dict[str, Any], fn: Callable[[], Result],
+             decision: Optional[Dict[str, Any]] = None) -> Result:
         t0 = time.monotonic()
         try:
             res = fn()
@@ -110,7 +111,7 @@ class GohvioEngine:
         if res.versions is None:
             res.versions = self.versions()
         res.audit_id = audit.write(self.inst.home, tool, args, res.model_dump(mode="json"),
-                                   int((time.monotonic() - t0) * 1000))
+                                   int((time.monotonic() - t0) * 1000), decision)
         return res
 
     def _error(self, tool: str, code: str, message: str, next_step: str = "") -> Result:
@@ -789,7 +790,8 @@ class GohvioEngine:
                 link = self.chat.make_link("remove", ids)
                 if link:
                     linked = self._owner_link("remove_guardrails", "remove", [i for i in ids if i not in removed], link)
-                    linked.summary = f"{len(removed)} draft guardrail(s) removed. " + linked.summary
+                    if removed:
+                        linked.summary = f"{len(removed)} draft guardrail(s) removed. " + linked.summary
                     linked.data["removed"] = removed
                     return linked
             return self._base("remove_guardrails", "needs_clarification" if q else "ok", summary, questions=q,
@@ -809,12 +811,13 @@ class GohvioEngine:
             why = ("they are already approved" if action == "approve" else "they are drafts or not saved")
             summary = f"Nothing to {action} with the owner key" + (f" ({', '.join(skip)}: {why})" if skip else "") + "."
             return self._base(tool, "needs_clarification" if q else "ok", summary, questions=q,
-                              data={"guardrails": self._chat_rows([known[i] for i in skip])})
+                              data={"guardrails": self._chat_rows([known[i] for i in skip])}, versions=self.versions())
         n = len(link["entries"])
         summary = (f"Nothing is {verb} yet. On this online server a person {action}s guardrails with the owner key, "
                    f"not the chat. Give the user this link (works once, for {link['minutes']} minutes): {link['url']} "
                    f"It shows the {n} rule(s) and fingerprint {link['fingerprint'][:16]}; they enter the owner key and "
-                   "their name. If the rules change before then, the link refuses.")
+                   f"their name. If the rules change before then, the link refuses. Only enter your owner key on a page at "
+                   f"{self.chat.approval_url.rsplit('/approve', 1)[0]}.")
         q.append(f"Open {link['url']} to {action} {n} guardrail(s) with the owner key.")
         return self._base(tool, "needs_clarification", summary, questions=q,
                           approval=Approval(required=True, note=f"Nothing was {verb}. A person {action}s on the owner's "
@@ -837,7 +840,10 @@ class GohvioEngine:
             else:
                 summary = f"{len(ids)} approved guardrail(s) removed with the owner key by {show(out['by'])}."
                 data = {"removed": ids, "removed_by": out["by"], "fingerprint": out["fingerprint"]}
-            return self._base(f"{out['action']}_guardrails_owner_page", "ok", summary, data=data,
-                              versions=self.versions())
-        # the link's token is never written to the audit, only who decided and on which rules
-        return self._run("owner_approval_page", {"approved_by": approved_by, "fingerprint": shown_fingerprint}, go)
+            return self._base(tool, "ok", summary, data=data, versions=self.versions())
+        # the link's token is never written to the audit: only a hash of the inputs, the rule ids and the fingerprint
+        view = self.chat.open_link(token)
+        tool = f"owner_page_{view['action']}" if view else "owner_page"
+        ids = list(view["rule_ids"]) if view else []
+        return self._run(tool, {"approved_by": approved_by, "fingerprint": shown_fingerprint, "rule_ids": ids}, go,
+                         decision={"rule_ids": ids, "fingerprint": shown_fingerprint})

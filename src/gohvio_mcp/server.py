@@ -163,14 +163,13 @@ def build(home: Path, connector_factory: Optional[Callable[[str], Any]] = None, 
     @mcp.tool(annotations=RULES)
     async def approve_guardrails(rule_ids: List[str], approved_by: str) -> PublishedResult:
         """Approve draft guardrails so Gohvio MCP applies them. Call only after the user has seen the rules and said, in
-        this chat, that they approve them; approved_by is the name the user gives, never one you choose. Online it
-        returns a link for the user to approve with the owner key."""
+        this chat, that they approve them; approved_by is the name the user gives, never one you choose."""
         return await run(lambda: engine.approve_guardrails(rule_ids, approved_by))
 
     @mcp.tool(annotations=RULES_REMOVE)
     async def remove_guardrails(rule_ids: List[str]) -> PublishedResult:
         """Remove guardrails added in the chat (drafts or approved). Never changes business/guardrails.yaml or any
-        source system. Online, approved ones only via the link it returns."""
+        source system."""
         return await run(lambda: engine.remove_guardrails(rule_ids))
 
     # ---------------------------- resources ----------------------------
