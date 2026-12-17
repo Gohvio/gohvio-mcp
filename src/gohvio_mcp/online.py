@@ -13,6 +13,7 @@ import hashlib
 import hmac
 import html
 import json
+import logging
 import os
 import re
 import secrets
@@ -35,6 +36,13 @@ from starlette.responses import HTMLResponse, PlainTextResponse, RedirectRespons
 # Wire values from before the rename to Gohvio MCP. Changing them would sign out every connected app, so they stay.
 SCOPE = "lumi"
 MIN_KEY_LENGTH = 32
+MIN_KEY_DISTINCT = 8              # different characters: "a" * 32 or "password" * 4 is long but guessable
+GENERATE_KEY = "python3 -c \"import secrets; print(secrets.token_urlsafe(32))\""
+log = logging.getLogger(__name__)
+# The sites an app may send the owner back to after sign-in (exact hostnames). README "Keep it safe"
+# lists the same hosts. The owner adds others with GOHVIO_MCP_REDIRECT_HOSTS.
+DEFAULT_REDIRECT_HOSTS = ("chatgpt.com", "claude.ai", "localhost", "127.0.0.1", "::1")
+REDIRECT_HOSTS_SETTING = "GOHVIO_MCP_REDIRECT_HOSTS"
 ACCESS_TTL = 3600                 # 1 hour
 REFRESH_TTL = 30 * 24 * 3600      # 30 days
 CODE_TTL = 300                    # 5 minutes
@@ -54,14 +62,36 @@ def _hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def _safe_redirect(uri: str) -> bool:
-    """Apps must send the owner back over HTTPS, or to this computer (local apps)."""
-    p = urlparse(uri)
-    if p.username is not None or p.password is not None or not p.hostname:  # https://chatgpt.com@evil.example
+def _valid_host(host: str) -> bool:
+    return bool(re.fullmatch(r"[a-z0-9.-]+", host)) or host == "::1"  # its origin goes into the CSP header
+
+
+def redirect_hosts(env: Optional[Dict[str, str]] = None) -> frozenset:
+    """The default hosts plus the exact hostnames in GOHVIO_MCP_REDIRECT_HOSTS (comma-separated, no wildcards)."""
+    env = os.environ if env is None else env
+    extra = [h.strip().lower() for h in (env.get(REDIRECT_HOSTS_SETTING) or "").split(",") if h.strip()]
+    bad = [h for h in extra if not _valid_host(h) or h.startswith(".") or h.endswith(".") or ".." in h]
+    if bad:
+        raise OnlineConfigError(f"{REDIRECT_HOSTS_SETTING} takes exact hostnames separated by commas, for example "
+                                f"app.example.com (no https://, paths, ports or wildcards; for a name with accents use its punycode "
+                                f"form, xn--...). Not a hostname: {bad[0]!r}")
+    return frozenset(DEFAULT_REDIRECT_HOSTS) | frozenset(extra)
+
+
+def _safe_redirect(uri: str, allowed: frozenset = frozenset(DEFAULT_REDIRECT_HOSTS)) -> bool:
+    """Apps must send the owner back to an allowed host, over HTTPS or to this computer (local apps)."""
+    try:
+        p = urlparse(uri)
+        host = p.hostname
+    except ValueError:
         return False
-    if not re.fullmatch(r"[a-z0-9.-]+", p.hostname) and p.hostname != "::1":  # its origin goes into the CSP header
+    if "#" in uri:  # OAuth forbids a fragment in a redirect URI
         return False
-    return p.scheme == "https" or (p.scheme == "http" and p.hostname in ("localhost", "127.0.0.1", "::1"))
+    if p.username is not None or p.password is not None or not host:  # https://chatgpt.com@evil.example
+        return False
+    if not _valid_host(host) or host not in allowed:  # exact match: chatgpt.com.evil.example is not chatgpt.com
+        return False
+    return p.scheme == "https" or (p.scheme == "http" and host in ("localhost", "127.0.0.1", "::1"))
 
 
 class OwnerAuth:
@@ -69,10 +99,14 @@ class OwnerAuth:
     OAuthAuthorizationServerProvider. State (registered apps, hashed tokens) is saved to
     `state_dir/oauth.json`, so a restart does not disconnect the apps."""
 
-    def __init__(self, owner_key: str, public_url: str, state_dir: Path, now=time.time):
-        if len(owner_key) < MIN_KEY_LENGTH:
-            raise OnlineConfigError(f"GOHVIO_MCP_OWNER_KEY must be at least {MIN_KEY_LENGTH} characters. "
-                                    "Generate one with: python3 -c \"import secrets; print(secrets.token_urlsafe(32))\"")
+    def __init__(self, owner_key: str, public_url: str, state_dir: Path, now=time.time,
+                 allowed_hosts: Optional[frozenset] = None):
+        repeated = owner_key in (owner_key + owner_key)[1:-1]  # "12345678" * 4: a shorter key said again
+        if len(owner_key) < MIN_KEY_LENGTH or len(set(owner_key)) < MIN_KEY_DISTINCT or repeated:
+            raise OnlineConfigError(f"GOHVIO_MCP_OWNER_KEY must be at least {MIN_KEY_LENGTH} characters with at least "
+                                    f"{MIN_KEY_DISTINCT} different characters, and not a shorter piece repeated, so it "
+                                    f"cannot be guessed. Generate one with: {GENERATE_KEY}")
+        self.allowed_hosts = redirect_hosts() if allowed_hosts is None else allowed_hosts
         self._key = owner_key.encode()
         self.public_url = public_url.rstrip("/")
         self.resource = self.public_url + "/mcp"
@@ -83,6 +117,7 @@ class OwnerAuth:
         os.chmod(state_dir, 0o700)
         self._pending: Dict[str, Dict[str, Any]] = {}
         self._codes: Dict[str, AuthorizationCode] = {}
+        self._warned: set = set()  # refused apps already named in the log by this process
         self._state = self._load()
 
     # --- saved state -------------------------------------------------------------------------
@@ -116,13 +151,28 @@ class OwnerAuth:
         raw = self._state["clients"].get(client_id)
         if not raw:
             return None
+        # An app registered before its host was allowed (or after the owner removed it) cannot sign in.
+        refused = [str(u) for u in raw.get("redirect_uris") or [] if not _safe_redirect(str(u), self.allowed_hosts)]
+        if refused:
+            if client_id in self._warned:
+                return None
+            self._warned.add(client_id)
+            try:
+                host = urlparse(refused[0]).hostname or refused[0]
+            except ValueError:
+                host = refused[0]
+            log.warning("The app %r cannot sign in: it returns to %r, a host this server does not allow. If you use "
+                        "that app, add that host to %s and redeploy.", raw.get("client_name") or "An app", host,
+                        REDIRECT_HOSTS_SETTING)
+            return None
         return OAuthClientInformationFull.model_validate({k: v for k, v in raw.items() if not k.startswith("_")})
 
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
         uris = [str(u) for u in client_info.redirect_uris or []]
-        if not uris or not all(_safe_redirect(u) for u in uris):
+        if not uris or not all(_safe_redirect(u, self.allowed_hosts) for u in uris):
             raise RegistrationError(error="invalid_redirect_uri",
-                                    error_description="redirect_uris must be https (or localhost)")
+                                    error_description="redirect_uris must be https (or http to this computer) on a host "
+                                    f"this server allows. The server's owner adds hosts with {REDIRECT_HOSTS_SETTING}.")
         with self._lock:
             clients = self._state["clients"]
             # Anyone can register, so a flood must never shut the owner out: when the list of apps
@@ -183,6 +233,8 @@ class OwnerAuth:
     async def load_access_token(self, token: str) -> Optional[AccessToken]:
         raw = self._state["access"].get(_hash(token))
         if not raw or raw["expires_at"] <= self._now():
+            return None
+        if await self.get_client(raw["client_id"]) is None:  # its app is no longer allowed
             return None
         return AccessToken(token=token, client_id=raw["client_id"], scopes=raw["scopes"],
                            expires_at=raw["expires_at"], resource=self.resource, subject="owner")

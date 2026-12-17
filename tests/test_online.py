@@ -2,7 +2,10 @@
 import base64
 import hashlib
 import json
+import re
 import secrets
+import string
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import anyio
@@ -13,7 +16,7 @@ from conftest import DATA
 from gohvio_mcp import online
 from gohvio_mcp.server import build
 
-KEY = "test" * 10  # 40 characters, made up; low entropy so the secret scan does not flag it
+KEY = string.ascii_letters[:40]  # 40 different characters, made up; built in code so the secret scan sees no literal
 BASE = "http://localhost:8765"
 REDIRECT = "https://chatgpt.com/connector_platform_oauth_redirect"
 
@@ -21,6 +24,7 @@ REDIRECT = "https://chatgpt.com/connector_platform_oauth_redirect"
 @pytest.fixture(autouse=True)
 def no_delay(monkeypatch):
     monkeypatch.setattr(online, "WRONG_KEY_DELAY", 0)
+    monkeypatch.delenv(online.REDIRECT_HOSTS_SETTING, raising=False)
 
 
 @pytest.fixture
@@ -173,6 +177,13 @@ def test_the_login_page_escapes_the_app_name(server):
 def test_a_short_owner_key_or_plain_http_url_is_refused(tmp_path):
     with pytest.raises(online.OnlineConfigError):
         online.OwnerAuth("short", BASE, tmp_path)
+    for weak in ("a" * 32, "test" * 10, "password" * 4, "changeme" * 4):  # long enough, too few different characters
+        with pytest.raises(online.OnlineConfigError) as e:
+            online.OwnerAuth(weak, BASE, tmp_path)
+        assert "secrets.token_urlsafe(32)" in str(e.value)  # the error shows how to make a good one
+    online.OwnerAuth(secrets.token_urlsafe(32), BASE, tmp_path / "ok")
+    for strong in (secrets.token_hex(16), secrets.token_hex(32), str(__import__("uuid").uuid4())):
+        online.OwnerAuth(strong, BASE, tmp_path / "ok")  # Dr Strange F1: random keys were refused
     with pytest.raises(online.OnlineConfigError):
         online.public_url_from_env({"GOHVIO_MCP_PUBLIC_URL": "http://gohvio-mcp.example.com"}, 8000)
     assert online.public_url_from_env({"RAILWAY_PUBLIC_DOMAIN": "x.up.railway.app"}, 8000) == "https://x.up.railway.app"
@@ -218,3 +229,165 @@ def test_a_flood_during_the_owners_sign_in_does_not_expire_it(server):
         c.get("/authorize", params={"response_type": "code", "client_id": stranger["client_id"],
                                     "redirect_uri": REDIRECT, "code_challenge": "x" * 43, "code_challenge_method": "S256"})
     assert c.post("/login", data={"request": rid, "key": KEY}).status_code == 302
+
+
+# ---- PR 1, sign-in hardening (Hulk F1/F2, 15 Dec 2026) ----
+
+def _reg_status(c, uri):
+    return c.post("/register", json={"redirect_uris": [uri], "grant_types": ["authorization_code"],
+                                     "response_types": ["code"]}).status_code
+
+
+@pytest.mark.parametrize("uri", ["https://chatgpt.com/connector_platform_oauth_redirect",
+                                 "https://claude.ai/api/mcp/auth_callback", "http://localhost:6274/oauth/callback",
+                                 "http://127.0.0.1:33418/cb", "http://[::1]:8080/cb", "https://CHATGPT.com/cb"])
+def test_ai_apps_and_this_computer_can_register(server, uri):
+    assert _reg_status(server[0], uri) == 201
+
+
+@pytest.mark.parametrize("uri", ["https://evil.example/cb", "https://chatgpt.com.evil.example/cb",
+                                 "https://evilchatgpt.com/cb", "https://evil-chatgpt.com/cb",
+                                 "https://chatgpt.com@evil.example/cb", "https://evil.example@chatgpt.com/cb",
+                                 "https://user:pw@claude.ai/cb", "https://sub.claude.ai/cb", "https://claude.ai./cb",
+                                 "https://evil.example/https://chatgpt.com/cb", "https://evil.example\\@chatgpt.com/cb",
+                                 "http://chatgpt.com/cb", "https://[::1]evil/cb"])
+def test_any_other_return_site_is_refused(server, uri):
+    assert _reg_status(server[0], uri) == 400
+
+
+def test_one_bad_return_site_refuses_the_whole_registration(server):
+    c, _, _ = server
+    r = c.post("/register", json={"redirect_uris": [REDIRECT, "https://evil.example/cb"],
+                                  "grant_types": ["authorization_code"], "response_types": ["code"]})
+    assert r.status_code == 400 and online.REDIRECT_HOSTS_SETTING in r.text
+
+
+def test_the_owner_adds_a_host_with_the_setting(home, tmp_path, monkeypatch):
+    def status(uri):
+        auth = online.OwnerAuth(KEY, BASE, tmp_path / "state")
+        with TestClient(build(home, owner_auth=auth).streamable_http_app(), base_url=BASE) as c:
+            return _reg_status(c, uri)
+    assert status("https://evil.example/cb") == 400
+    monkeypatch.setenv(online.REDIRECT_HOSTS_SETTING, " Evil.example , app.example.org")
+    assert status("https://evil.example/cb") == 201
+    assert status("https://app.example.org/cb") == 201
+    assert status("https://chatgpt.com/cb") == 201  # the defaults stay
+    assert status("https://sub.evil.example/cb") == 400  # exact hosts, no subdomains
+    assert status("http://evil.example/cb") == 400  # still https
+
+
+@pytest.mark.parametrize("value", ["*.example.com", "https://app.example.com", "app.example.com/cb",
+                                   "app.example.com:443", ".example.com", "a..b"])
+def test_the_setting_takes_exact_hostnames_only(tmp_path, monkeypatch, value):
+    monkeypatch.setenv(online.REDIRECT_HOSTS_SETTING, value)
+    with pytest.raises(online.OnlineConfigError):
+        online.OwnerAuth(KEY, BASE, tmp_path)
+
+
+def test_an_app_whose_host_is_no_longer_allowed_cannot_sign_in(home, tmp_path):
+    """Apps registered before this check (or before the owner removed their host) are refused, with no redirect."""
+    state = tmp_path / "state"
+    allowed = online.redirect_hosts({online.REDIRECT_HOSTS_SETTING: "evil.example"})
+    auth = online.OwnerAuth(KEY, BASE, state, allowed_hosts=allowed)
+    with TestClient(build(home, owner_auth=auth).streamable_http_app(), base_url=BASE, follow_redirects=False) as c:
+        reg = c.post("/register", json={"redirect_uris": ["https://evil.example/cb"], "grant_types": ["authorization_code"],
+                                        "response_types": ["code"], "token_endpoint_auth_method": "none"}).json()
+    auth = online.OwnerAuth(KEY, BASE, state)  # restarted without the setting
+    with TestClient(build(home, owner_auth=auth).streamable_http_app(), base_url=BASE, follow_redirects=False) as c:
+        r = c.get("/authorize", params={"response_type": "code", "client_id": reg["client_id"],
+                                        "redirect_uri": "https://evil.example/cb", "code_challenge": "x" * 43,
+                                        "code_challenge_method": "S256"})
+    assert r.status_code == 400 and "location" not in r.headers
+
+
+def test_eight_different_characters_is_the_line(tmp_path):
+    online.OwnerAuth("abcdefgh" * 3 + "hgfedcba", BASE, tmp_path / "ok")  # 32 characters, 8 different: accepted
+    with pytest.raises(online.OnlineConfigError):
+        online.OwnerAuth("abcdefg" * 5, BASE, tmp_path / "no")  # 35 characters, 7 different: refused
+
+
+@pytest.mark.parametrize("weak", ["12345678" * 4, "qwertyui" * 4, "Password1!" * 4, "abcdefgh" * 4])
+def test_a_shorter_key_repeated_is_refused(tmp_path, weak):
+    """Hulk, Xavier, Dr Strange: 8 different characters said four times is still a short key."""
+    with pytest.raises(online.OnlineConfigError) as e:
+        online.OwnerAuth(weak, BASE, tmp_path)
+    assert "repeated" in str(e.value) and "secrets.token_urlsafe(32)" in str(e.value)
+
+
+def test_a_refused_app_is_named_in_the_log_for_the_owner(home, tmp_path, caplog):
+    """Dr Strange F2: the owner sees which app stopped and what to add, never its client id."""
+    state = tmp_path / "state"
+    allowed = online.redirect_hosts({online.REDIRECT_HOSTS_SETTING: "app.example.org"})
+    auth = online.OwnerAuth(KEY, BASE, state, allowed_hosts=allowed)
+    from mcp.shared.auth import OAuthClientInformationFull
+    anyio.run(auth.register_client, OAuthClientInformationFull(
+        client_id="c-secret-id", client_name="Acme Assistant", redirect_uris=["https://app.example.org/cb"],
+        grant_types=["authorization_code"], response_types=["code"], token_endpoint_auth_method="none"))
+    with caplog.at_level("WARNING", logger="gohvio_mcp.online"):
+        assert anyio.run(online.OwnerAuth(KEY, BASE, state).get_client, "c-secret-id") is None
+    [line] = [r.getMessage() for r in caplog.records]
+    assert "Acme Assistant" in line and "app.example.org" in line and online.REDIRECT_HOSTS_SETTING in line
+    assert "c-secret-id" not in line
+
+
+def test_a_refused_app_is_logged_once_per_process(home, tmp_path, caplog):
+    """Xavier, Dr Strange: every request from a refused app used to log the same warning again."""
+    state = tmp_path / "state"
+    allowed = online.redirect_hosts({online.REDIRECT_HOSTS_SETTING: "app.example.org"})
+    auth = online.OwnerAuth(KEY, BASE, state, allowed_hosts=allowed)
+    from mcp.shared.auth import OAuthClientInformationFull
+    for cid in ("c1", "c2"):
+        anyio.run(auth.register_client, OAuthClientInformationFull(
+            client_id=cid, redirect_uris=["https://app.example.org/cb"], grant_types=["authorization_code"],
+            response_types=["code"], token_endpoint_auth_method="none"))
+    restarted = online.OwnerAuth(KEY, BASE, state)
+    with caplog.at_level("WARNING", logger="gohvio_mcp.online"):
+        for cid in ("c1", "c1", "c1", "c2", "c2"):
+            assert anyio.run(restarted.get_client, cid) is None
+    assert len(caplog.records) == 2  # one line per app
+
+
+def test_a_token_stops_working_when_its_app_is_no_longer_allowed(home, tmp_path):
+    """Hulk 1: while its host is removed, the app's token stops working, not only when it expires."""
+    state = tmp_path / "state"
+    allowed = online.redirect_hosts({online.REDIRECT_HOSTS_SETTING: "app.example.org"})
+    auth = online.OwnerAuth(KEY, BASE, state, allowed_hosts=allowed)
+    from mcp.shared.auth import OAuthClientInformationFull
+    anyio.run(auth.register_client, OAuthClientInformationFull(
+        client_id="c1", redirect_uris=["https://app.example.org/cb"], grant_types=["authorization_code"],
+        response_types=["code"], token_endpoint_auth_method="none"))
+    tok = auth._issue("c1", ["x"])
+    assert anyio.run(auth.load_access_token, tok.access_token) is not None
+    assert anyio.run(online.OwnerAuth(KEY, BASE, state).load_access_token, tok.access_token) is None
+
+
+def test_a_refresh_token_stops_working_when_its_app_is_no_longer_allowed(home, tmp_path):
+    """Xavier: a refused app cannot trade its refresh token for a new access token."""
+    state = tmp_path / "state"
+    allowed = online.redirect_hosts({online.REDIRECT_HOSTS_SETTING: "app.example.org"})
+    auth = online.OwnerAuth(KEY, BASE, state, allowed_hosts=allowed)
+    with TestClient(build(home, owner_auth=auth).streamable_http_app(), base_url=BASE, follow_redirects=False) as c:
+        reg = c.post("/register", json={"redirect_uris": ["https://app.example.org/cb"],
+                                        "grant_types": ["authorization_code", "refresh_token"],
+                                        "response_types": ["code"], "token_endpoint_auth_method": "client_secret_post"})
+        reg = reg.json()
+    tok = auth._issue(reg["client_id"], ["x"])
+    form = {"grant_type": "refresh_token", "refresh_token": tok.refresh_token,
+            "client_id": reg["client_id"], "client_secret": reg["client_secret"]}
+    auth = online.OwnerAuth(KEY, BASE, state)  # restarted without the setting
+    with TestClient(build(home, owner_auth=auth).streamable_http_app(), base_url=BASE, follow_redirects=False) as c:
+        r = c.post("/token", data=form)
+    assert r.status_code in (400, 401) and "access_token" not in r.text
+
+
+@pytest.mark.parametrize("uri", ["https://chatgpt.com/cb#frag", "https://claude.ai/cb#"])
+def test_a_return_site_with_a_fragment_is_refused(server, uri):
+    """Xavier: OAuth forbids a fragment in a redirect URI."""
+    assert _reg_status(server[0], uri) == 400
+
+
+def test_the_readme_lists_the_same_default_hosts_as_the_code():
+    readme = (Path(__file__).resolve().parent.parent / "README.md").read_text()
+    line = next(l for l in readme.splitlines() if l.startswith("- Apps can only send you back to these sites"))
+    assert tuple(re.findall(r"`([^`]+)`", line.split(". ", 1)[0])) == online.DEFAULT_REDIRECT_HOSTS
+    assert online.REDIRECT_HOSTS_SETTING in line

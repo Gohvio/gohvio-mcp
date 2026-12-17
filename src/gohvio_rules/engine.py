@@ -19,7 +19,7 @@ from .instance import Instance, InstanceError
 from .knowledge import DECLINED, Knowledge, KnowledgeError, Term, approve_question, has_approver_value, show, load as load_knowledge, _community
 from .safety import NOTHING_CHANGED, SAFETY_RULES, clip, scan_untrusted
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 MAX_CHECK_SOURCES = 4  # check_guardrails: sources read in one call
 _CORE_COMMIT_FILE = Path(__file__).resolve().parent.parent / "gohvio_core" / "SOURCE_COMMIT"
 
