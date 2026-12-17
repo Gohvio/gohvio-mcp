@@ -216,7 +216,7 @@ Your first deploy uses the demo installation (made-up data), so you can test it 
 - Your owner key must be at least 32 characters with at least 8 different characters, and not a shorter piece repeated, or the server will not start. Three wrong keys end that sign-in; start again from your AI app.
 - Use a read-only CRM token. Gohvio MCP never writes, but a read-only token makes sure of it.
 - Sign-ins are stored on your server only as hashes.
-- Gohvio MCP's audit log (`audit/` in your installation) lives on the server's disk. Railway resets it on each deploy unless the installation folder is on the volume.
+- Gohvio MCP's audit log names the connected app behind every call (its client ID and the name it registered with); a call it cannot attribute shows `client_id: null`. With `GOHVIO_MCP_STATE_DIR` set, the log is in `audit/` in that folder, so on the volume it survives a redeploy. Without it, the log is in `audit/` in your installation, on the server's own disk, and Railway resets it on each deploy.
 
 ### Connect HubSpot or Salesforce directly (optional)
 

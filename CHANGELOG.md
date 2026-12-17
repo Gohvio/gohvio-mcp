@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.2 (not yet tagged)
+
+Security plan PR 3, honest operations (Emily, 15 Dec 2026).
+
+**Changed:**
+- The 120 s per-tool time limit now works: at the limit the AI app gets an `error` result with code `TIMEOUT`, and the audit log records it. The work itself cannot be stopped (Python threads cannot be killed), so it may finish in the background; it never writes to a source system, and if it finishes, its audit line carries `after_timeout`. Before 0.2.2 the AI app waited for the work however long it took. At most 8 calls are at work at once, abandoned ones included: the next call gets `BUSY` at once. Every audit line carries a `call_id`, the same on a call's `TIMEOUT` line and on the line of its work finishing later.
+- Online, each audit line names the connected app that called: `caller` with its OAuth `client_id` and the name it registered with. Lines from a local (stdio) AI app have no `caller`; an online call no app could be found for has `client_id` null.
+- With `GOHVIO_MCP_STATE_DIR` set (the old name still works), the audit log is written to `audit/` in that folder instead of the installation, so on a Railway volume it survives a redeploy. Without it, nothing changes. Earlier lines stay where they were.
+- SECURITY.md: an online-mode section (owner key, connected apps and redirect hosts, tokens, approvals, volume, audit caller, what the AI app sees), and the timeout and audit lines now match the code.
+
+**Not fixed in this release:**
+- An `.xlsx` bomb in an allowed folder can still make a read take minutes and gigabytes of memory (a 644 KB file took 58 s and 1.07 GB). Only files already in an allowed folder are read, and online the AI app cannot upload one. SECURITY.md lists it as an open risk; a guard is being built separately.
+
 ## 0.2.1 (not yet tagged)
 
 **Online sign-in is harder to misuse** (Hulk's review, 15 Dec 2026). Local (stdio) use is unchanged.

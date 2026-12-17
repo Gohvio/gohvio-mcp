@@ -294,7 +294,10 @@ def test_nothing_is_written_to_a_source_system(home, chat, accounts):
     eng.approve_guardrails(ids, "Dana")
     eng.remove_guardrails(ids)
     assert calls == []
-    assert set(p.name for p in chat.dir.iterdir()) == {"chat_guardrails.json", "chat_guardrails.json.lock"}
+    # Only Gohvio MCP's own files: the guardrails and, since 0.2.2, the audit log (it lives in the state folder
+    # when GOHVIO_MCP_STATE_DIR is set, so it survives a redeploy on a volume).
+    assert set(p.name for p in chat.dir.iterdir()) == {"chat_guardrails.json", "chat_guardrails.json.lock", "audit"}
+    assert {p.suffix for p in (chat.dir / "audit").iterdir()} == {".jsonl"}
     assert not (home / "business" / "chat_guardrails.json").exists()
 
 

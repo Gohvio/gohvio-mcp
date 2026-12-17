@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gohvio-mcp"
-version = "0.2.1"
+version = "0.2.2"
 description = "Open-source, client-agnostic MCP server: Gohvio's business context, deterministic checks and investigation method for your own CRM data."
 readme = "README.md"
 # SPDX license expression (PEP 639). Current setuptools rejects a
