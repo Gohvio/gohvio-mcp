@@ -5,8 +5,15 @@ Every workbook here is synthetic and built in tmp_path: no big file is committed
 from __future__ import annotations
 
 import datetime as dt
+import json
+import logging
 import os
+import signal
 import subprocess
+import sys
+import textwrap
+import threading
+import time
 import zipfile
 from pathlib import Path
 
@@ -58,7 +65,7 @@ def main_read(p: Path) -> pd.DataFrame:
     return pd.read_excel(p, dtype=str).fillna("")
 
 
-def refused(p: Path, code: str = "INVALID_INPUT") -> str:
+def refused(p: Path, code: str = "TOO_MANY_ROWS") -> str:
     with pytest.raises(ConnectorError) as e:
         files.read_xlsx(p)
     assert e.value.code == code, e.value.message
@@ -73,6 +80,7 @@ def procs(monkeypatch):
 
     def popen(*a, **kw):
         p = real(*a, **kw)
+        p.kw = kw
         seen.append(p)
         return p
     monkeypatch.setattr(files.subprocess, "Popen", popen)
@@ -169,7 +177,8 @@ def test_more_rows_than_the_record_cap_is_refused(tmp_path):
 def test_not_a_workbook_is_refused_cleanly(tmp_path):
     p = tmp_path / "broken.xlsx"
     p.write_bytes(b"this is not a zip")
-    assert "could not be read as an Excel workbook" in refused(p)
+    msg = refused(p, "INVALID_INPUT")
+    assert "could not be read as an Excel workbook." in msg and "BadZipFile" not in msg
 
 
 def test_reader_is_killed_at_the_time_limit(tmp_path, procs, monkeypatch):
@@ -188,4 +197,233 @@ def test_reader_is_stopped_at_the_memory_cap(tmp_path, procs, monkeypatch):
     p = raw_book(tmp_path / "rless.xlsx", [wide, *([b"<row><c><v>1</v></c></row>"] * 10_000)])
     monkeypatch.setattr(files, "XLSX_MEMORY_BYTES", 600 * 1024 * 1024)
     assert "more than 600 MB of memory" in refused(p)
+    assert_gone(procs)
+
+
+# ------------------------------------------------------------------ shared strings (round 2)
+
+def sst_book(path: Path, rows: int, cols: int, text: str, extra_strings=()) -> Path:
+    """Every data cell points at shared string 0 (`text`); the file stays tiny however long it is."""
+    strings = [text, *extra_strings]
+    letters = [chr(65 + j) for j in range(cols)]
+    head = b'<row r="1">' + b"".join(f'<c r="{c}1" t="inlineStr"><is><t>h{c}</t></is></c>'.encode()
+                                     for c in letters) + b"</row>"
+
+    def body():
+        yield head
+        for r in range(2, rows + 2):
+            yield (f'<row r="{r}">' + "".join(f'<c r="{c}{r}" t="s"><v>{(r + j) % len(strings)}</v></c>'
+                                              for j, c in enumerate(letters)) + "</row>").encode()
+
+    def sst(f):
+        f.write(f'<?xml version="1.0"?><sst xmlns="{NS}">'.encode())
+        for t in strings:
+            f.write(f"<si><t>{t}</t></si>".encode())
+        f.write(b"</sst>")
+    raw_book(path, body(), extra=[("xl/sharedStrings.xml", sst)])
+    src = zipfile.ZipFile(path)
+    items = {i.filename: src.read(i.filename) for i in src.infolist()}
+    src.close()
+    items["xl/_rels/workbook.xml.rels"] = items["xl/_rels/workbook.xml.rels"].replace(
+        b"</Relationships>", f'<Relationship Id="rId2" Type="{R}/sharedStrings" Target="sharedStrings.xml"/>'
+                             f"</Relationships>".encode())
+    items["[Content_Types].xml"] = items["[Content_Types].xml"].replace(
+        b"</Types>", b'<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-'
+                     b'officedocument.spreadsheetml.sharedStrings+xml"/></Types>')
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        for k, v in items.items():
+            z.writestr(k, v)
+    return path
+
+
+def test_shared_string_cells_come_back_cut_to_the_cell_limit(tmp_path):
+    # d442039 handed every cell back at full length: 1,000 cells x 32,000 characters.
+    p = sst_book(tmp_path / "fan.xlsx", 200, 5, "A" * 32_000, extra_strings=["short", "B" * 2500])
+    got = files.read_xlsx(p)
+    assert got.shape == (200, 5)
+    assert max(len(v) for v in got.to_numpy().ravel()) == files.MAX_CELL_CHARS
+    assert set(got["hA"]) == {"A" * files.MAX_CELL_CHARS, "short", "B" * files.MAX_CELL_CHARS}
+
+
+def test_the_cut_does_not_change_the_canonical_table(tmp_path):
+    wb = Workbook()
+    wb.active.append(["Record ID", "Company name", "Notes", "Domain"])
+    for i in range(50):
+        wb.active.append([f"r{i}", f"Co {i}", ("x" * (1990 + i)) if i % 2 else "short", f"co{i}.example"])
+    p = tmp_path / "long.xlsx"
+    wb.save(p)
+    t = files.read_file(str(p), "account", [tmp_path])
+    want = files.canonicalise(main_read(p).replace({"": None}), t.system, "account", t.name, [], system_is_file=True)
+    assert_frame_equal(t.frame, want.frame)
+    assert_frame_equal(t.meta, want.meta)
+
+
+def test_shared_string_fan_out_is_refused_before_anything_is_written(tmp_path):
+    # 10,000 x 3 cells of one 32,000-character string: 60 MB of text even after the cut.
+    p = sst_book(tmp_path / "fan_big.xlsx", 10_000, 3, "A" * 32_000)
+    assert p.stat().st_size < 1_000_000
+    t = time.monotonic()
+    assert "more than 50 MB of text" in refused(p)
+    assert time.monotonic() - t < 45
+
+
+def test_result_writer_stops_at_the_byte_cap(tmp_path, monkeypatch):
+    monkeypatch.setattr(files, "XLSX_MAX_RESULT_BYTES", 10_000)
+    out = tmp_path / "result.json"
+    files._write_result({"ok": True, "columns": [["s", "a"]], "rows": [["x" * 100]] * 1000}, str(out))
+    assert json.loads(out.read_text())["code"] == "TOO_LARGE"
+    assert out.stat().st_size < 200 and not (tmp_path / "result.json.part").exists()
+
+
+def child_script(monkeypatch, code: str) -> None:
+    monkeypatch.setattr(files, "_CHILD_CODE", textwrap.dedent(code))
+
+
+def test_unparseable_result_is_a_clean_error(tmp_path, monkeypatch):
+    child_script(monkeypatch, """
+        import sys
+        open(sys.argv[3], "w").write('{"ok": true, "rows": [[')
+    """)
+    p = tmp_path / "x.xlsx"
+    p.write_bytes(b"PK")
+    msg = refused(p, "INVALID_INPUT")
+    assert "stopped unexpectedly" in msg and "rows" not in msg and "JSON" not in msg
+
+
+def test_result_is_ignored_after_a_bad_exit_and_stderr_goes_to_the_log(tmp_path, monkeypatch, caplog):
+    child_script(monkeypatch, """
+        import sys
+        open(sys.argv[3], "w").write('{"ok": true, "columns": [], "rows": []}')
+        sys.stderr.write("boom: the last thing the reader said")
+        sys.exit(3)
+    """)
+    p = tmp_path / "x.xlsx"
+    p.write_bytes(b"PK")
+    with caplog.at_level(logging.WARNING, logger="gohvio_connectors.files"):
+        msg = refused(p, "INVALID_INPUT")
+    assert "stopped unexpectedly" in msg and "unused rows" not in msg
+    assert "boom: the last thing the reader said" in caplog.text
+
+
+def test_reader_gets_no_secrets_in_its_environment(tmp_path, procs, monkeypatch):
+    for k in ("HUBSPOT_ACCESS_TOKEN", "SALESFORCE_CLIENT_SECRET", "GOHVIO_OWNER_KEY", "AWS_SECRET_ACCESS_KEY"):
+        monkeypatch.setenv(k, "secret-value")
+    monkeypatch.setenv("LC_ALL", "C.UTF-8")
+    wb = Workbook()
+    wb.active.append(["deal_id"])
+    wb.active.append([1])
+    p = tmp_path / "env.xlsx"
+    wb.save(p)
+    files.read_xlsx(p)
+    env = procs[0].kw["env"]
+    assert "secret-value" not in env.values()
+    assert set(env) <= set(files._CHILD_ENV_KEYS) | {"LC_ALL", "LC_CTYPE", "LC_MESSAGES", "LC_NUMERIC",
+                                                     "LC_COLLATE", "LC_MONETARY", "LC_TIME",
+                                                     "OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS",
+                                                     "MKL_NUM_THREADS", "PYTHONDONTWRITEBYTECODE"}
+    assert env["LC_ALL"] == "C.UTF-8"
+
+
+def test_third_reader_waits_then_is_refused(tmp_path, monkeypatch):
+    sem = threading.BoundedSemaphore(2)
+    monkeypatch.setattr(files, "_READERS", sem)
+    monkeypatch.setattr(files, "XLSX_TIME_LIMIT_S", 0.2)
+    sem.acquire()
+    sem.acquire()
+    p = tmp_path / "x.xlsx"
+    p.write_bytes(b"PK")
+    msg = refused(p, "RATE_LIMITED")
+    assert "2 other spreadsheets are being read" in msg
+    sem.release()
+    sem.release()
+
+
+def test_at_most_two_readers_run_at_once(tmp_path, monkeypatch):
+    live, peak, lock = [], [0], threading.Lock()
+    real = subprocess.Popen
+
+    def popen(*a, **kw):
+        p = real(*a, **kw)
+        with lock:
+            live.append(p)
+            peak[0] = max(peak[0], sum(q.poll() is None for q in live))
+        return p
+    monkeypatch.setattr(files.subprocess, "Popen", popen)
+    wb = Workbook()
+    wb.active.append(["deal_id"])
+    wb.active.append([1])
+    p = tmp_path / "x.xlsx"
+    wb.save(p)
+    ts = [threading.Thread(target=files.read_xlsx, args=(p,)) for _ in range(5)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert len(live) == 5 and peak[0] <= 2
+
+
+def slow_book(path: Path) -> Path:
+    """A workbook that takes the reader several seconds."""
+    wb = Workbook(write_only=True)
+    ws = wb.create_sheet()
+    ws.append([f"c{j}" for j in range(200)])
+    for i in range(8_000):
+        ws.append([f"r{i}c{j}" for j in range(200)])
+    wb.save(path)
+    return path
+
+
+def readers_for(path: Path):
+    out = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout
+    return [int(line.split()[0]) for line in out.splitlines() if str(path) in line and "_xlsx_child" in line]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process control")
+def test_reader_stops_when_the_server_is_killed(tmp_path):
+    p = slow_book(tmp_path / "slow.xlsx")
+    server = subprocess.Popen([sys.executable, "-c", textwrap.dedent(f"""
+        import threading, time
+        from pathlib import Path
+        from gohvio_connectors import files
+        threading.Thread(target=files.read_xlsx, args=(Path({str(p)!r}),), daemon=True).start()
+        time.sleep(600)
+    """)])
+    end = time.monotonic() + 20
+    while not readers_for(p) and time.monotonic() < end:
+        time.sleep(0.1)
+    assert readers_for(p), "the reader never started"
+    time.sleep(1.5)  # past the reader's imports
+    server.send_signal(signal.SIGKILL)
+    server.wait()
+    gone = time.monotonic()
+    while readers_for(p) and time.monotonic() - gone < files.XLSX_TIME_LIMIT_S + 10:
+        time.sleep(0.1)
+    assert not readers_for(p)
+    assert time.monotonic() - gone < 2  # the watcher sees the server gone within 20 ms; the read needs longer
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process control")
+def test_reader_stops_itself_at_its_own_deadline(tmp_path):
+    p = slow_book(tmp_path / "slow.xlsx")
+    out = tmp_path / "result.json"
+    src = str(Path(files.__file__).resolve().parents[1])
+    t = time.monotonic()
+    r = subprocess.run([sys.executable, "-c", files._CHILD_CODE, src, str(p), str(out),
+                        str(files.XLSX_MEMORY_BYTES), "2", str(os.getpid())], timeout=60)
+    assert time.monotonic() - t < 15
+    assert r.returncode in (88, -signal.SIGALRM, -signal.SIGXCPU) and not out.exists()
+
+
+def test_normal_10000_by_300_export_reads_under_the_real_memory_cap(tmp_path, procs):
+    """Under the real XLSX_MEMORY_BYTES (on Linux also RLIMIT_AS) and the real time limit."""
+    wb = Workbook(write_only=True)
+    ws = wb.create_sheet()
+    ws.append([f"col_{j}" for j in range(300)])
+    for i in range(files.MAX_RECORDS):
+        ws.append([f"r{i}c{j}" if j % 3 else i * 1.5 for j in range(300)])
+    p = tmp_path / "big.xlsx"
+    wb.save(p)
+    got = files.read_xlsx(p)
+    assert got.shape == (files.MAX_RECORDS, 300)
+    assert got.iloc[-1, 1] == f"r{files.MAX_RECORDS - 1}c1"
     assert_gone(procs)
