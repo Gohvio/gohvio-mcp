@@ -374,7 +374,7 @@ def slow_book(path: Path) -> Path:
 
 
 def readers_for(path: Path):
-    out = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout
+    out = subprocess.run(["ps", "-axwwo", "pid=,command="], capture_output=True, text=True).stdout
     return [int(line.split()[0]) for line in out.splitlines() if str(path) in line and "_xlsx_child" in line]
 
 
