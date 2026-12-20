@@ -19,7 +19,7 @@ from .instance import Instance, InstanceError
 from .knowledge import DECLINED, Knowledge, KnowledgeError, Term, approve_question, has_approver_value, show, load as load_knowledge, _community
 from .safety import NOTHING_CHANGED, SAFETY_RULES, clip, scan_untrusted
 
-VERSION = "0.2.1"
+VERSION = "0.2.2"
 MAX_CHECK_SOURCES = 4  # check_guardrails: sources read in one call
 _CORE_COMMIT_FILE = Path(__file__).resolve().parent.parent / "gohvio_core" / "SOURCE_COMMIT"
 
@@ -42,6 +42,7 @@ ACTION_FOR_CAUSE = {
 PROPOSAL_PLAIN = {"update_field": "update one field", "decide_owner": "decide which system owns this field",
                   "review_missing_record": "review a record that exists in one system only"}
 READ_ONLY = Approval(required=False, note=NOTHING_CHANGED)
+CHAT_TOOLS = ("add_guardrails", "approve_guardrails", "remove_guardrails")  # change Gohvio MCP's own saved guardrails
 
 
 class GohvioEngine:
@@ -50,6 +51,9 @@ class GohvioEngine:
         self.inst = Instance(home, connector_factory)
         # Guardrails added in the chat (drafts until approved). Default: the installation's .gohvio folder (or its .lumi folder from before the rename).
         self.chat = chat or chat_gr.ChatGuardrails(chat_gr.local_state_dir(self.inst.home), volume=False, online=False)
+        # The audit log goes with the state folder when GOHVIO_MCP_STATE_DIR is set (a volume online, so it
+        # survives a redeploy); otherwise it stays in the installation's audit/ folder.
+        self.audit_dir = self.chat.dir / "audit" if self.chat.volume else self.inst.home / "audit"
         self._kn: Optional[Knowledge] = None
         self.config_error: Optional[KnowledgeError] = None
         self._stamp: Tuple = ()
@@ -94,6 +98,8 @@ class GohvioEngine:
 
     def _run(self, tool: str, args: Dict[str, Any], fn: Callable[[], Result]) -> Result:
         t0 = time.monotonic()
+        call = audit.CURRENT.get() or audit.Call()  # every line gets a call_id, even outside the MCP layer
+        call.tool, call.args = tool, args
         try:
             res = fn()
         except (ConnectorError, metrics.MetricError) as e:
@@ -109,8 +115,39 @@ class GohvioEngine:
                               "Report it with the audit_id; the input data may have an unusual format.")
         if res.versions is None:
             res.versions = self.versions()
-        res.audit_id = audit.write(self.inst.home, tool, args, res.model_dump(mode="json"),
-                                   int((time.monotonic() - t0) * 1000))
+        res.audit_id = audit.write(self.audit_dir, tool, args, res.model_dump(mode="json"),
+                                   int((time.monotonic() - t0) * 1000), caller=call.caller if call else None,
+                                   after_timeout=bool(call and call.timed_out.is_set()),
+                                   call_id=call.call_id if call else None)
+        return res
+
+    def timed_out(self, call: "audit.Call", limit_s: float) -> Result:
+        """The result the AI app gets when a tool runs past its time limit, with its own audit line.
+        The work itself cannot be stopped (Python threads cannot be killed): it may finish in the background,
+        and its own line then carries after_timeout and the same call_id. It never writes to a source system;
+        a chat-guardrail tool may still save Gohvio MCP's own guardrails, so the message says so."""
+        tool = call.tool or "unknown"
+        if tool in CHAT_TOOLS:
+            done = ("Nothing was changed in a source system. It may still finish in the background and save the "
+                    "change to Gohvio MCP's own guardrails; check with get_business_context before trying again.")
+        else:
+            done = NOTHING_CHANGED
+        return self._refused(call, "TIMEOUT", f"This took longer than {limit_s:g} seconds, so Gohvio MCP stopped "
+                             f"waiting for it. {done}",
+                             "Try a smaller request: fewer or smaller sources, or one object at a time.", limit_s)
+
+    def busy(self, call: "audit.Call", running: int) -> Result:
+        """The result when `running` calls are still at work (some may be past their time limit): this call is
+        not started, so abandoned work cannot pile up without limit."""
+        return self._refused(call, "BUSY", f"Gohvio MCP is still working on {running} earlier calls, so this one "
+                             f"was not started. {NOTHING_CHANGED}",
+                             "Try again in a minute. If this keeps happening, restart Gohvio MCP.", 0)
+
+    def _refused(self, call: "audit.Call", code: str, message: str, next_step: str, seconds: float) -> Result:
+        res = self._error(call.tool or "unknown", code, message, next_step)
+        res.versions = self.versions()
+        res.audit_id = audit.write(self.audit_dir, call.tool or "unknown", call.args, res.model_dump(mode="json"),
+                                   int(seconds * 1000), caller=call.caller, call_id=call.call_id)
         return res
 
     def _error(self, tool: str, code: str, message: str, next_step: str = "") -> Result:

@@ -29,6 +29,19 @@ def test_old_state_dir_name_keeps_chat_guardrails_on_the_volume(tmp_path):
     assert g.dir == tmp_path / "vol" and g.volume
 
 
+def test_old_state_dir_name_also_moves_the_audit_log(tmp_path, monkeypatch):
+    """Security plan PR 3: the audit log goes to the state folder when one is set, under either name."""
+    import shutil
+    import anyio
+    from gohvio_mcp import server
+    home = tmp_path / "home"
+    shutil.copytree(ROOT / "demo" / "home", home, ignore=shutil.ignore_patterns("audit"))
+    monkeypatch.delenv("GOHVIO_MCP_STATE_DIR", raising=False)
+    monkeypatch.setenv("LUMI_STATE_DIR", str(tmp_path / "vol"))
+    anyio.run(lambda: server.build(home).call_tool("get_data_dictionary", {}))
+    assert list((tmp_path / "vol" / "audit").glob("audit-*.jsonl"))
+
+
 def test_new_installation_uses_dot_gohvio(tmp_path):
     assert local_state_dir(tmp_path) == tmp_path / ".gohvio"
 
