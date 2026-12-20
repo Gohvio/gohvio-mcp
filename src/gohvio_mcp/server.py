@@ -238,13 +238,21 @@ def build(home: Path, connector_factory: Optional[Callable[[str], Any]] = None, 
     def safety() -> str:
         return "\n".join(f"- {r}" for r in SAFETY_RULES)
 
+    async def attributed(tool: str, fn: Callable[[], Result]) -> Result:
+        """A resource read that writes an audit line names the calling app and gets a call_id, like a tool call."""
+        token = audit.CURRENT.set(audit.Call(caller=await caller(), tool=tool))
+        try:
+            return fn()
+        finally:
+            audit.CURRENT.reset(token)
+
     @mcp.resource("gohvio://definitions", mime_type="application/json", title="Business definitions")
-    def definitions() -> str:
-        return js(engine.get_data_dictionary().data)
+    async def definitions() -> str:
+        return js((await attributed("get_data_dictionary", lambda: engine.get_data_dictionary())).data)
 
     @mcp.resource("gohvio://definitions/{term}", mime_type="application/json", title="One business definition")
-    def definition(term: str) -> str:
-        r = engine.get_data_dictionary(term)
+    async def definition(term: str) -> str:
+        r = await attributed("get_data_dictionary", lambda: engine.get_data_dictionary(term))
         return js(r.data or {"status": r.status, "summary": r.summary})
 
     @mcp.resource("gohvio://guardrails", mime_type="application/json", title="Business guardrails")

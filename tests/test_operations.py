@@ -59,7 +59,7 @@ def _wait_for(directory, test, seconds=5):
     return [x for x in _audit(directory) if test(x)]
 
 
-def test_a_chat_tool_timed_out_before_its_work_began_keeps_its_name_and_warning(home, monkeypatch):
+def test_a_chat_tool_timed_out_before_the_engine_started_keeps_its_name_and_warning(home, monkeypatch):
     # Review round 1 (Dr Strange F2, Prof Xavier): the tool name comes from the server, so a timeout before the
     # engine starts does not log "unknown", and the "may still save" warning does not contradict itself.
     real = GohvioEngine.add_guardrails
@@ -193,3 +193,38 @@ def test_online_a_call_with_no_app_found_is_logged_as_unattributed(home, tmp_pat
     anyio.run(lambda: srv.build(home, owner_auth=auth).call_tool("get_data_dictionary", {}))
     lines = _audit(home / "audit")
     assert lines and all(x["caller"] == {"client_id": None} for x in lines)
+
+
+def test_a_call_cancelled_before_its_work_began_frees_its_slot_and_writes_no_line(home, monkeypatch):
+    # Review round 2 (Prof Xavier M3): the branch where the work never began had no test.
+    import threading
+    monkeypatch.setattr(srv, "_SLOTS", threading.BoundedSemaphore(srv.MAX_RUNNING))  # free of earlier tests' work
+    _slow(monkeypatch, 0)
+    mcp = srv.build(home)
+
+    async def go():
+        for _ in range(5):
+            with anyio.move_on_after(0):
+                await mcp.call_tool("get_business_context", {})
+    anyio.run(go)
+    time.sleep(0.2)
+    assert srv._SLOTS._value == srv.MAX_RUNNING
+    assert not [x for x in _audit(home / "audit") if x.get("after_timeout")]
+
+
+def test_online_a_definitions_resource_read_is_attributed_like_a_tool_call(home, tmp_path):
+    # Review round 2 (Prof Xavier H1): resource reads wrote lines with no caller and no call_id, so online they
+    # looked like stdio lines.
+    auth = online.OwnerAuth(KEY, BASE, tmp_path / "vol")
+    mcp = srv.build(home, owner_auth=auth)
+    anyio.run(lambda: mcp.read_resource("gohvio://definitions"))
+    anyio.run(lambda: mcp.read_resource("gohvio://definitions/ARR"))
+    lines = [x for x in _audit(home / "audit") if x["tool"] == "get_data_dictionary"]
+    assert len(lines) == 2
+    assert all(x["caller"] == {"client_id": None} and x["call_id"].startswith("c_") for x in lines)
+
+
+def test_stdio_a_definitions_resource_read_has_a_call_id_and_no_caller(home):
+    anyio.run(lambda: srv.build(home).read_resource("gohvio://definitions"))
+    lines = [x for x in _audit(home / "audit") if x["tool"] == "get_data_dictionary"]
+    assert lines and all("caller" not in x and x["call_id"].startswith("c_") for x in lines)

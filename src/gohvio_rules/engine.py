@@ -98,9 +98,8 @@ class GohvioEngine:
 
     def _run(self, tool: str, args: Dict[str, Any], fn: Callable[[], Result]) -> Result:
         t0 = time.monotonic()
-        call = audit.CURRENT.get()
-        if call is not None:
-            call.tool, call.args = tool, args
+        call = audit.CURRENT.get() or audit.Call()  # every line gets a call_id, even outside the MCP layer
+        call.tool, call.args = tool, args
         try:
             res = fn()
         except (ConnectorError, metrics.MetricError) as e:
