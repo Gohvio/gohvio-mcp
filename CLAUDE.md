@@ -5,7 +5,7 @@ This repo follows the same process as Gohvio's other repos (Emily, 3 Dec 2026).
 1. **Branch and PR for every change.** Branch off `main` (never stacked). Nothing is pushed to `main` directly.
 2. **Prove it before the PR (pstack).** Run `.claude/skills/verify-gohvio-mcp/verify.sh launch`, then `doctor`, `drive all`, `inspector` and `cleanup`. Cite the EVIDENCE folder in the PR. Run `.venv/bin/python -m pytest -q` as well. A failing journey is a finding: never edit a fixture, expected number or check to make it pass.
 3. **Agent round before `gh pr create`.** Hulk, Dr Strange and Prof Xavier review. Dr Strange drives a fresh clone of the head with verify-gohvio-mcp and ends with the `DR-STRANGE-VERDICT` line. Hulk passes any change to `.github/`, `.claude/` or `scripts/`.
-4. **CI must be green.** The `checks` workflow runs the secret scan, the tests, verify-gohvio-mcp `drive all` and the second MCP client.
+4. **CI must be green.** The `checks` workflow runs the secret scan, the tests, verify-gohvio-mcp `drive all` and the second MCP client. `Prof Xavier Review` posts a formal review on every pull request from a branch of this repo (forks and drafts are not reviewed). His rules are main's `.claude/agents/prof-xavier.md`. This repo is public: never paste internal instructions there.
 5. **Nick merges** through the merge gate: green checks, a formal reviewer approval and the dr-strange status on the exact head. Hand every PR to Nick when you open it.
 6. **Three failed rounds on the same finding means stop**, and Nick takes it to Emily as one question.
 

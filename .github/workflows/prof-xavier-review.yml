@@ -1,0 +1,358 @@
+name: Prof Xavier Review
+
+# How this review works. THIS REPOSITORY IS PUBLIC: logs, artifacts and reviews
+# can be read by anyone, and anyone can open a fork or comment on a pull request.
+#
+# 1. pull_request_target runs main's copy of this file, never the pull request's,
+#    so a pull request cannot rewrite its own reviewer. A change here takes effect
+#    once it is on main; the pull request that added this file was not reviewed by it.
+# 2. Forks are refused (job condition, and the manual-run check). A maintainer who
+#    wants a fork's change reviewed pushes it to a branch here after reading it.
+#    Drafts are skipped until marked ready.
+# 3. The pull request's code is DATA. It is checked out at the exact head commit
+#    into ./pr without credentials, and nothing in it is installed or run. Its
+#    links, CLAUDE.md, CLAUDE.local.md and .claude are deleted first. Xavier's
+#    instructions come from main.
+# 4. Xavier gets files, not GitHub access: no Bash, no gh, no reads outside the
+#    workspace, and he can write only his review and verdict. Steps before him write
+#    the title and description, the diff and the reviewer App's own earlier
+#    reviews. Comments from other people are never fetched for him.
+# 5. Job "review" runs the model with a read-only token and no environment. Job
+#    "post" holds the reviewer App key (environment "reviewer", main only), has no
+#    checkout and runs no model. The pull request number and commit are set before
+#    the model runs.
+# 6. The review text is checked for credentials before it is uploaded or posted.
+#    That stops a plain leak, not an encoded one. A pull request's text can still
+#    argue a model into a wrong verdict: only people with write access can get a
+#    pull request reviewed, and the merge is a separate step.
+# 7. APPROVE and APPROVE WITH CHANGES post an approval; BLOCK requests changes and
+#    fails the check. Anything missing or unknown posts nothing and fails. Do NOT
+#    "fix" a failing review by letting a step pass when something is missing.
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+  # Manual run, for when a push did not queue a review:
+  #   gh workflow run prof-xavier-review.yml --ref main -f pr=<number>
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Pull request number to review"
+        required: true
+        type: string
+
+# If you push again while Xavier is mid-review, stop the old review. Saves money.
+concurrency:
+  group: prof-xavier-${{ github.event.pull_request.number || inputs.pr }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  review:
+    name: Prof Xavier
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.draft == false)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    # No environment here, on purpose: this job runs the model.
+    permissions:
+      contents: read
+      pull-requests: read
+    # Set before the model runs; the post job takes these, never a file.
+    outputs:
+      number: ${{ steps.pr.outputs.number }}
+      head_sha: ${{ steps.pr.outputs.head_sha }}
+
+    steps:
+      - name: Resolve pull request and head commit
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_PR: ${{ github.event.pull_request.number }}
+          EVENT_SHA: ${{ github.event.pull_request.head.sha }}
+          EVENT_BASE: ${{ github.event.pull_request.base.ref }}
+          INPUT_PR: ${{ inputs.pr }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            case "$INPUT_PR" in ''|*[!0-9]*) echo "pr must be a number, got '$INPUT_PR'."; exit 1 ;; esac
+            PR="$INPUT_PR"
+            INFO=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json headRefOid,baseRefName,isCrossRepository,state)
+            if [ "$(jq -r .isCrossRepository <<<"$INFO")" != "false" ]; then
+              echo "PR #$PR comes from a fork. Forks are not reviewed here."; exit 1
+            fi
+            if [ "$(jq -r .state <<<"$INFO")" != "OPEN" ]; then
+              echo "PR #$PR is not open."; exit 1
+            fi
+            HEAD_SHA=$(jq -r .headRefOid <<<"$INFO")
+            BASE_REF=$(jq -r .baseRefName <<<"$INFO")
+          else
+            PR="$EVENT_PR"
+            HEAD_SHA="$EVENT_SHA"
+            BASE_REF="$EVENT_BASE"
+          fi
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Bad head sha '$HEAD_SHA'."; exit 1; }
+          [[ "$BASE_REF" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "Bad base branch '$BASE_REF'."; exit 1; }
+          echo "Reviewing PR #$PR at $HEAD_SHA against $BASE_REF"
+          echo "number=$PR" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          echo "base_ref=$BASE_REF" >> "$GITHUB_OUTPUT"
+
+      # Workspace root = main. Xavier's instructions are read from here.
+      - name: Checkout main (trusted)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      # The pull request's files, as data only. Nothing in ./pr is ever executed.
+      - name: Checkout pull request head (data only)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ steps.pr.outputs.head_sha }}
+          path: pr
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Guard verdict files and instructions
+        run: |
+          set -euo pipefail
+          rm -rf xavier-verdict.txt xavier-review.md xavier-out pr.diff pr.json earlier-reviews.json
+          if git -C pr ls-files | grep -E '(^|/)xavier-(verdict\.txt|review\.md)$'; then
+            echo "This pull request tracks a Xavier verdict or review file (listed above). Remove it; only the reviewer writes those."
+            exit 1
+          fi
+          if [ ! -s .claude/agents/prof-xavier.md ]; then
+            echo "Xavier's instructions (.claude/agents/prof-xavier.md) are missing on main. Failing closed."
+            exit 1
+          fi
+          # A link could point Xavier at a file outside the workspace.
+          find pr -path pr/.git -prune -o -type l -print -delete
+          # The pull request must not give Claude Code project instructions,
+          # settings or hooks. Xavier still sees changes to these in the diff.
+          find pr -path pr/.git -prune -o \( -name CLAUDE.md -o -name CLAUDE.local.md -o -name .claude \) -print -prune | while IFS= read -r p; do
+            echo "Removing from the data copy: $p"
+            rm -rf -- "$p"
+          done
+          if [ -n "$(find pr -path pr/.git -prune -o \( -name CLAUDE.md -o -name CLAUDE.local.md -o -name .claude \) -print)" ]; then
+            echo "Could not remove the pull request's Claude files. Failing closed."
+            exit 1
+          fi
+
+      # The diff Xavier reads, fixed at HEAD_SHA (three-dot, as GitHub shows it).
+      - name: Fetch diff at head commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
+          BASE_REF: ${{ steps.pr.outputs.base_ref }}
+        run: |
+          set -euo pipefail
+          if ! gh api -H "Accept: application/vnd.github.diff" \
+              "repos/$GITHUB_REPOSITORY/compare/$BASE_REF...$HEAD_SHA" > pr.diff; then
+            echo "Could not fetch the diff of $HEAD_SHA against $BASE_REF (GitHub refuses very large diffs). Failing closed."
+            exit 1
+          fi
+
+      # Everything else Xavier may read. The description can be edited only by its
+      # author or a maintainer; reviews are filtered to the reviewer App's own.
+      - name: Fetch description and earlier reviews
+        id: context
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.pr.outputs.number }}
+        run: |
+          set -euo pipefail
+          gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json title,body > pr.json
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" \
+            --jq '.[] | select(.user.type == "Bot" and .user.login == "gohvio-reviewer[bot]") | {commit_id, state, body}' > earlier-reviews.json
+          echo "lines=$(wc -l < pr.diff | tr -d ' ')" >> "$GITHUB_OUTPUT"
+
+      - name: Prof Xavier reviews
+        uses: anthropics/claude-code-action@eb56b6666facdbd501035f4a0269d8caee2e7a8b # v1
+        with:
+          # The job's read-only token. Without this the action would swap in its
+          # own write-capable App token.
+          github_token: ${{ github.token }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Four tools and nothing else. dontAsk refuses whatever is not allowed:
+          # reads outside the workspace, and writes to any file but these two
+          # (Edit rules also cover Write). Without it the action defaults to auto
+          # mode, which can approve more. .git holds the job's token.
+          claude_args: >-
+            --model claude-opus-5-5
+            --max-turns 60
+            --permission-mode dontAsk
+            --tools "Read,Grep,Glob,Write"
+            --allowedTools "Edit(./xavier-review.md)" "Edit(./xavier-verdict.txt)"
+            --disallowedTools "Read(//proc/**)" "Read(./.git/**)"
+          prompt: |
+            You are Prof Xavier. Read .claude/agents/prof-xavier.md and follow every rule in it.
+
+            REPO: ${{ github.repository }}
+            PULL REQUEST: #${{ steps.pr.outputs.number }}
+            HEAD COMMIT: ${{ steps.pr.outputs.head_sha }}
+            DIFF LINES: ${{ steps.context.outputs.lines }}
+
+            The workspace root is main. These files were written before you started:
+            - pr.json: the title and description. That is the intent.
+            - pr.diff: the change, fixed at the head commit. Review this.
+            - pr/: the pull request's files at the head commit.
+            - earlier-reviews.json: your earlier reviews on this pull request, if any.
+
+            Read the surrounding code before judging. You cannot run anything here.
+            Write your full review to xavier-review.md in the workspace root, then
+            xavier-verdict.txt containing exactly one of these and nothing else:
+            APPROVE
+            APPROVE WITH CHANGES
+            BLOCK
+            Write no other file. A later step posts the review, publicly.
+
+      - name: Read verdict
+        run: |
+          set -euo pipefail
+          if [ ! -f xavier-verdict.txt ] || [ -L xavier-verdict.txt ]; then
+            echo "No verdict written. Failing closed."
+            exit 1
+          fi
+          VERDICT=$(head -c 200 xavier-verdict.txt | tr -d '\r' | tr '\n\t' '  ' | sed -E 's/ +/ /g; s/^ //; s/ $//')
+          echo "Prof Xavier verdict: $VERDICT"
+          case "$VERDICT" in
+            "APPROVE"|"APPROVE WITH CHANGES"|"BLOCK") ;;
+            *) echo "Unrecognized verdict. Failing closed."; exit 1 ;;
+          esac
+          if [ ! -s xavier-review.md ] || [ -L xavier-review.md ]; then
+            echo "Verdict written but no review (xavier-review.md). Failing closed."
+            exit 1
+          fi
+
+      # Artifacts, logs and reviews here are public. Never prints what it matched.
+      - name: Refuse credentials in the review
+        env:
+          OAUTH: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          JOB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [ -n "$OAUTH" ] && [ -n "$JOB_TOKEN" ] || { echo "No token to check against. Failing closed."; exit 1; }
+          # Whitespace removed, so a credential split over lines is still found.
+          FLAT=$(tr -d '[:space:]' < xavier-review.md)
+          BAD='sk-ant-[A-Za-z0-9_-]{20}|gh[a-z]_[A-Za-z0-9_]{20}|github_pat_[A-Za-z0-9_]{20}|PRIVATEKEY-----'
+          if [[ "$FLAT" == *"$OAUTH"* || "$FLAT" == *"$JOB_TOKEN"* || "$FLAT" =~ $BAD ]]; then
+            echo "The review contains something shaped like a credential. Nothing uploaded or posted. Failing closed."
+            exit 1
+          fi
+
+      - name: Package results
+        run: |
+          set -euo pipefail
+          rm -rf xavier-out
+          mkdir xavier-out
+          cp -- xavier-verdict.txt xavier-review.md xavier-out/
+
+      - name: Upload results
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: xavier-result
+          path: |
+            xavier-out/xavier-verdict.txt
+            xavier-out/xavier-review.md
+          if-no-files-found: error
+          retention-days: 3
+
+  post:
+    name: Post review
+    needs: review
+    # A failed review job posts nothing and the check stays red.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: reviewer
+    permissions:
+      contents: read
+      pull-requests: read
+
+    steps:
+      - name: Download results
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: xavier-result
+          path: ${{ runner.temp }}/xavier-result
+
+      - name: Check results
+        id: verdict
+        env:
+          DIR: ${{ runner.temp }}/xavier-result
+          # From the review job's outputs, set before the model ran.
+          PR: ${{ needs.review.outputs.number }}
+          HEAD_SHA: ${{ needs.review.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          cd "$DIR"
+          extra=$(find . -mindepth 1 ! -name xavier-verdict.txt ! -name xavier-review.md)
+          [ -z "$extra" ] || { echo "Unexpected files in the result: $extra. Failing closed."; exit 1; }
+          for f in xavier-verdict.txt xavier-review.md; do
+            [ -f "$f" ] && [ ! -L "$f" ] && [ -s "$f" ] || { echo "Missing $f. Failing closed."; exit 1; }
+          done
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Bad head sha '$HEAD_SHA'. Failing closed."; exit 1; }
+          [[ "$PR" =~ ^[0-9]+$ ]] || { echo "Bad PR number '$PR'. Failing closed."; exit 1; }
+          VERDICT=$(head -c 200 xavier-verdict.txt | tr -d '\r' | tr '\n\t' '  ' | sed -E 's/ +/ /g; s/^ //; s/ $//')
+          case "$VERDICT" in
+            "APPROVE")              EVENT=APPROVE;         LABEL="APPROVE" ;;
+            "APPROVE WITH CHANGES") EVENT=APPROVE;         LABEL="APPROVE WITH CHANGES" ;;
+            "BLOCK")                EVENT=REQUEST_CHANGES; LABEL="BLOCK" ;;
+            *) echo "Unrecognized verdict '$VERDICT'. Failing closed."; exit 1 ;;
+          esac
+          { printf 'Verdict: %s\n\n' "$LABEL"; cat xavier-review.md; } > "$RUNNER_TEMP/xavier-body.md"
+          {
+            echo "pr=$PR"
+            echo "head_sha=$HEAD_SHA"
+            echo "event=$EVENT"
+            echo "verdict=$VERDICT"
+          } >> "$GITHUB_OUTPUT"
+
+      # THE ONLY STEP THAT MINTS THE REVIEWER CREDENTIAL. To use a machine-user
+      # PAT instead, replace this step with one that outputs `token` from that
+      # secret; the post step reads steps.reviewer.outputs.token only.
+      - name: Reviewer token
+        id: reviewer
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.REVIEWER_APP_ID }}
+          private-key: ${{ secrets.REVIEWER_APP_KEY }}
+          permission-pull-requests: write
+
+      - name: Post formal review
+        env:
+          GH_TOKEN: ${{ steps.reviewer.outputs.token }}
+          READ_TOKEN: ${{ github.token }}
+          PR: ${{ steps.verdict.outputs.pr }}
+          HEAD_SHA: ${{ steps.verdict.outputs.head_sha }}
+          EVENT: ${{ steps.verdict.outputs.event }}
+          VERDICT: ${{ steps.verdict.outputs.verdict }}
+        run: |
+          set -uo pipefail
+          if [ -z "$GH_TOKEN" ]; then
+            echo "No reviewer token. Likely cause: REVIEWER_APP_ID / REVIEWER_APP_KEY missing from the 'reviewer' environment, or this run is not on main. Failing closed."
+            exit 1
+          fi
+          # Last check before posting: the review is only valid for HEAD_SHA.
+          LIVE=$(GH_TOKEN="$READ_TOKEN" gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json headRefOid -q .headRefOid) || {
+            echo "Could not read the live head of PR #$PR. Failing closed."; exit 1; }
+          if [ "$LIVE" != "$HEAD_SHA" ]; then
+            echo "Head moved to $LIVE after review of $HEAD_SHA. Nothing posted. Failing closed."
+            exit 1
+          fi
+          if ! gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" \
+              -f commit_id="$HEAD_SHA" -f event="$EVENT" -F body=@"$RUNNER_TEMP/xavier-body.md" > /dev/null; then
+            echo "Could not post the $EVENT review on PR #$PR. Likely cause: the gohvio-reviewer App is not installed on this repository or lacks Pull requests: write, or the 'reviewer' environment secrets are missing or wrong. Failing closed."
+            exit 1
+          fi
+          echo "Posted $EVENT review on PR #$PR at $HEAD_SHA (verdict: $VERDICT)."
+          case "$VERDICT" in
+            "APPROVE"|"APPROVE WITH CHANGES") exit 0 ;;
+            "BLOCK") echo "Blocked by Prof Xavier. Read his review on the pull request."; exit 1 ;;
+            *) echo "Unrecognized verdict. Failing closed."; exit 1 ;;
+          esac
