@@ -1,23 +1,86 @@
 # Gohvio MCP
 
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://www.apache.org/licenses/LICENSE-2.0)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-Find where HubSpot, Salesforce and your spreadsheets disagree. Reconcile ARR with **your own** definition. Get a proposed fix for each discrepancy, decided by your system of record.
+**Your business data. Your definitions. Answers you can trace back to the records.**
 
-All of it runs on your machine, with your credentials, from any MCP-compatible AI client.
+Sales calls it $1.2M ARR. Finance says $980K. Both used the same quarter, but different definitions or records. Gohvio MCP helps your AI investigate the gap instead of guessing which number is right.
 
-It is read and propose only (v0.2): nothing is written to any system, and nothing is scheduled or executed.
+Gohvio MCP is an **open-source Model Context Protocol (MCP) server** that connects the AI client you already use to your own business definitions, guardrails, CSV/Excel files, HubSpot and Salesforce. It compares records, checks rules, explains differences and proposes next steps, with evidence.
 
+**[Get started](#try-it-with-demo-data) · [Contribute](#contribute-to-gohvio) · [What it can do](#what-you-can-ask) · [Security](SECURITY.md) · [Full setup](#install-and-use-it-on-your-own-data)**
+
+> **Safety boundary (v0.2):** Gohvio does not write to your CRM, execute proposed fixes or activate workflows. It does allow you to save and approve guardrails **inside your own Gohvio installation**. Approval fields are recorded as entered, not independently authenticated. See [responsibilities](RESPONSIBILITIES.md) and [security](SECURITY.md).
+
+## Try it with demo data
+
+You don't need CRM credentials or real customer data to explore Gohvio. The repository includes a synthetic demo with intentionally mismatched records.
+
+On **Mac or Linux**, with **Python 3.10–3.14**:
+
+```bash
+git clone https://github.com/Gohvio/gohvio-mcp.git
+cd gohvio-mcp
+bash scripts/bootstrap.sh
 ```
-Claude · Cursor · Gemini · VS Code · any local MCP client
-            │  MCP (stdio)
-     gohvio_mcp      tools · resources · prompts
-            │
-     gohvio_rules    your rules + Gohvio's methods → evidence-backed results
-            │
-     gohvio_core     Gohvio's deterministic engine (matching, scoring, rules)
-     gohvio_connectors  HubSpot · Salesforce · files · records from any system (read only)
+
+Then connect your AI client using the included `demo/home` installation rather than real business files. For example, with **Claude Code**, replace `/absolute/path/to/gohvio-mcp` with the result of `pwd`:
+
+```bash
+claude mcp add gohvio-mcp --scope user -- "/absolute/path/to/gohvio-mcp/.venv/bin/gohvio-mcp" --home "/absolute/path/to/gohvio-mcp/demo/home"
 ```
+
+Restart your client if needed and ask:
+
+> Using gohvio-mcp, compare hubspot_companies.csv and salesforce_accounts.csv. Show missing records on each side and the evidence.
+
+**Want your own data?** Follow [the step-by-step installation guide](#install-and-use-it-on-your-own-data). It includes CRM read-only credentials, ChatGPT/web client hosting and the data privacy boundaries. Native Windows and several clients have not been verified: see [status](#status).
+
+## Contribute to Gohvio
+
+**You do not need to be an expert in MCP, RevOps or Python to get started.** Contributions to documentation, business investigation methods, examples, tests and read-only connectors all help.
+
+### Copy this into your AI coding agent
+
+Paste this prompt into Claude Code, Codex or another coding assistant:
+
+```text
+Help me make my first contribution to Gohvio MCP:
+https://github.com/Gohvio/gohvio-mcp
+
+Fork and clone the repository. Before changing anything, read README.md,
+CONTRIBUTING.md and AGENTS.md. Follow the repo's safety and review rules.
+
+Ask which track I want to work on, then suggest 2–3 small, specific ideas:
+1. Business methods and examples (Revenue Ops, Sales Ops, Marketing Ops).
+2. Read-only connectors and integrations.
+3. Tests, documentation and easier onboarding.
+
+Prefer a small issue or documentation improvement for a first contribution.
+Never use real customer records, credentials or company-private definitions.
+Do not modify src/gohvio_core/ or src/gohvio_rules/safety.py.
+
+Explain the proposed change, run the checks required by AGENTS.md,
+show me the changes and test evidence, and ask me before opening a PR.
+Do not merge anything.
+```
+
+### Choose a contribution
+
+| If you're interested in… | A helpful first contribution |
+|---|---|
+| **Revenue, sales or marketing operations** | Add a generalizable investigation method with sample inputs and expected results. |
+| **Integrations** | Propose a new read-only source connector with field mapping and mocked transport tests. |
+| **AI workflows** | Improve a reusable investigation prompt without making it execute changes. |
+| **Testing and documentation** | Clarify setup, add synthetic edge-case coverage, or verify an untested client and document what worked. |
+
+**Not a coder?** Open an [issue](https://github.com/Gohvio/gohvio-mcp/issues) describing a real-world business discrepancy, the business definitions that matter and the expected evidence. Use **invented or anonymized examples only**. Community methods can become better without collecting customers' actual data.
+
+**Before a pull request:** read [CONTRIBUTING.md](CONTRIBUTING.md) for the contribution types and [AGENTS.md](AGENTS.md) for checks and review gates. No change goes straight to `main`. Maintainers review the logic, evidence and safety before merging.
+
+Gohvio's approach is simple: **community improves the investigation method; each business retains authority over its own definitions and approvals.**
+
+---
 
 ## What you can ask
 
