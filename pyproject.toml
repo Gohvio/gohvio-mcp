@@ -1,5 +1,6 @@
 [build-system]
-requires = ["setuptools>=77"]
+# Exact: the Claude Desktop install builds on the customer's computer, and uv.lock does not cover this.
+requires = ["setuptools==80.9.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -42,3 +43,7 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+
+[tool.uv]
+# cryptography has no ready-made Intel Mac package since 49. Without this, Intel Macs need a compiler.
+constraint-dependencies = ["cryptography<49; sys_platform == 'darwin' and platform_machine == 'x86_64'"]

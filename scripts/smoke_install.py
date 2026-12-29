@@ -27,6 +27,7 @@ import build_installer
 TOOLS = 12
 EXPECTED = {"matched": 40, "only in HubSpot": 6, "only in Salesforce": 4}
 LIMIT_S = 240
+FIRST_ANSWER_S = 60  # .mcpb only: Claude Desktop downloads during install, so a start should be quick
 
 
 def clean_env(tmp: Path) -> dict:
@@ -137,6 +138,8 @@ def main() -> int:
         checks = [(f"{TOOLS} tools load", tools == TOOLS, tools), ("demo answer", got == EXPECTED, got),
                   ("second start gives the same answer", counts(again) == got, counts(again)),
                   ("second start keeps your files", "# mine" in marker.read_text(encoding="utf-8"), "")]
+        if a.artifact.suffix == ".mcpb":
+            checks.append((f"first answer within {FIRST_ANSWER_S}s", first <= FIRST_ANSWER_S, f"{first:.0f}s"))
         for name, ok, detail in checks:
             print(f"{'PASS' if ok else 'FAIL'} {name} {detail}")
         print(f"{a.artifact.name} on {sys.platform}: install {installed:.0f}s, first answer {first:.0f}s, "

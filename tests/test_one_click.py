@@ -42,8 +42,39 @@ def test_a_folder_with_other_files_is_refused(tmp_path):
     assert [p.name for p in tmp_path.iterdir()] == ["mine.txt"]
 
 
-def test_two_apps_starting_at_once_share_one_complete_home(tmp_path):
+def test_the_refusal_says_how_to_recover(tmp_path):
+    (tmp_path / "data").mkdir()
+    with pytest.raises(InstanceError) as e:
+        ensure_home(tmp_path)
+    assert "Rename or move that folder" in e.value.next_step
+
+
+def test_a_folder_that_only_looks_empty_is_used(tmp_path):
     home = tmp_path / "gohvio-home"
+    home.mkdir()
+    for name in (".DS_Store", "desktop.ini", "Thumbs.db"):
+        (home / name).write_bytes(b"x")
+    ensure_home(home)
+    assert (home / "instance.yaml").exists() and not (home / ".DS_Store").exists()
+
+
+def test_another_app_finishing_between_the_two_checks_is_not_an_error(tmp_path, monkeypatch):
+    from gohvio_rules import instance
+    home, real = tmp_path / "gohvio-home", instance._own_files
+
+    def other_app_finishes_first(folder):
+        monkeypatch.setattr(instance, "_own_files", real)
+        ensure_home(home)
+        return real(folder)
+    monkeypatch.setattr(instance, "_own_files", other_app_finishes_first)
+    assert ensure_home(home) == home and len(list((home / "data").iterdir())) == 4
+
+
+@pytest.mark.parametrize("empty_folder_there", [False, True])
+def test_two_apps_starting_at_once_share_one_complete_home(tmp_path, empty_folder_there):
+    home = tmp_path / "gohvio-home"
+    if empty_folder_there:
+        home.mkdir()
     code = f"from pathlib import Path; from gohvio_rules.instance import ensure_home; ensure_home(Path({str(home)!r}))"
     procs = [subprocess.Popen([sys.executable, "-c", code]) for _ in range(4)]
     assert [p.wait(60) for p in procs] == [0] * 4

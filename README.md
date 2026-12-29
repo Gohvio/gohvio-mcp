@@ -73,11 +73,11 @@ No terminal and no Python needed for Claude Desktop.
 
 | Your app | Click |
 |---|---|
-| **Claude Desktop** (Mac, Windows) | **[Download for Claude Desktop](https://github.com/Gohvio/gohvio-mcp/releases/latest/download/gohvio-mcp.mcpb)**, open the file, click **Install** |
+| **Claude Desktop** (Mac, Windows x64) | **[Download for Claude Desktop](https://github.com/Gohvio/gohvio-mcp/releases/latest/download/gohvio-mcp.mcpb)**, open the file, click **Install** |
 | **Cursor** | **[Add to Cursor](https://cursor.com/install-mcp?name=gohvio-mcp&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyItLXB5dGhvbiIsIjMuMTMiLCItLWZyb20iLCJodHRwczovL2dpdGh1Yi5jb20vR29odmlvL2dvaHZpby1tY3AvcmVsZWFzZXMvZG93bmxvYWQvdjAuMi4zL2dvaHZpb19tY3AtMC4yLjMtcHkzLW5vbmUtYW55LndobCIsImdvaHZpby1tY3AiLCItLWhvbWUiLCJ%2BL2dvaHZpby1ob21lIiwiLS1jcmVhdGUtaG9tZSJdfQ%3D%3D)**, then confirm |
 | **VS Code** (GitHub Copilot) | **[Add to VS Code](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522gohvio-mcp%2522%252C%2522command%2522%253A%2522uvx%2522%252C%2522args%2522%253A%255B%2522--python%2522%252C%25223.13%2522%252C%2522--from%2522%252C%2522https%253A%252F%252Fgithub.com%252FGohvio%252Fgohvio-mcp%252Freleases%252Fdownload%252Fv0.2.3%252Fgohvio_mcp-0.2.3-py3-none-any.whl%2522%252C%2522gohvio-mcp%2522%252C%2522--home%2522%252C%2522~%252Fgohvio-home%2522%252C%2522--create-home%2522%255D%257D)**, then confirm |
 
-Cursor and VS Code start Gohvio MCP with a free tool called `uv`. If you don't have it, [install uv](https://docs.astral.sh/uv/getting-started/installation/) once first, then reopen the app. The first start downloads what Gohvio MCP needs, so give it a minute.
+Cursor and VS Code start Gohvio MCP with a free tool called `uv`. If you don't have it, [install uv](https://docs.astral.sh/uv/getting-started/installation/) first (one terminal command, once), then reopen the app. The first start downloads what Gohvio MCP needs, so give it a minute.
 
 Then ask:
 
@@ -85,7 +85,7 @@ Then ask:
 
 You should see 40 matched, 6 only in HubSpot and 4 only in Salesforce. That is made-up demo data.
 
-**Use your own data:** the first start creates a `gohvio-home` folder in your home folder. Put your CSV or Excel exports in `gohvio-home/data` and ask about them by name. Your definitions go in `gohvio-home/business` (step 4 below). If you already have a `gohvio-home` installation, it is used as it is.
+**Use your own data:** the first start creates a `gohvio-home` folder in your home folder. Put your CSV or Excel exports in `gohvio-home/data` and ask about them by name. Your definitions go in `gohvio-home/business/definitions.yaml`: copy [this template](templates/definitions.yaml) into it and change it to match your business. If you already have a `gohvio-home` installation, it is used as it is. It won't have the demo files, so ask about your own.
 
 ChatGPT and other web apps need an online server: see [Run Gohvio MCP online](#run-gohvio-mcp-online-for-chatgpt-and-other-web-apps).
 
@@ -106,7 +106,7 @@ No git? On this page click **Code → Download ZIP**, unzip it, and open a termi
 
 - **Mac:** `brew install python@3.14`. macOS's built-in `python3` is 3.9 (too old), and Homebrew's default `python` is now 3.15, which pandas does not support yet.
 - **Linux:** Python 3.10 to 3.14 from your package manager.
-- **Windows:** install WSL (Ubuntu), follow the Linux steps inside it, and use an AI app that runs inside WSL (Claude Code or Gemini CLI). Native Windows is not tested yet.
+- **Windows:** install WSL (Ubuntu), follow the Linux steps inside it, and use an AI app that runs inside WSL (Claude Code or Gemini CLI). These steps are not tested on native Windows; the [one-click install](#install-in-one-click) is.
 
 ### 3. Install
 
@@ -246,7 +246,7 @@ Files are enough to start. To read the CRM itself, set `enabled: true` for it in
 
 - **HubSpot:** a private app with only `crm.objects.companies.read`, `crm.objects.contacts.read`, `crm.objects.deals.read`, `crm.objects.owners.read`.
 - **Salesforce:** an integration user whose permission set grants **Read** only on Account, Contact and Opportunity. Salesforce OAuth has no read-only scope, so this must be set in Salesforce. Also set `instance_url`. Gohvio MCP uses an access token as given and does not refresh it, so when it expires, store a new one. For regular use, exporting reports into `data/` is simpler.
-- **Store the credential in your OS keychain (recommended).** Set `credential: {keyring: hubspot}` (or `salesforce`) in `sources.yaml`, then run this in the `gohvio-mcp` folder. It asks for the token, so the token is not saved in your shell history, and running it again replaces the token:
+- **Store the credential in your OS keychain (recommended; step-by-step install only for now).** Set `credential: {keyring: hubspot}` (or `salesforce`) in `sources.yaml`, then run this in the `gohvio-mcp` folder. It asks for the token, so the token is not saved in your shell history, and running it again replaces the token:
 
   ```bash
   .venv/bin/keyring set "gohvio-mcp:mycompany" hubspot
@@ -293,7 +293,8 @@ Where your rules conflict or are incomplete, Gohvio MCP asks rather than choosin
 
 v0.2. Read and propose only.
 - **Tested with:** Claude Code (Mac), by following this README from a fresh clone; the MCP Python SDK client and the MCP Inspector CLI (`.claude/skills/verify-gohvio-mcp`).
-- **Not yet verified:** Claude Desktop, Cursor, VS Code, Gemini CLI, native Windows, and live HubSpot/Salesforce accounts. Connector tests use recorded responses. If you try one, tell us in an issue.
+- **One-click installs:** on every pull request, both packages are installed on a clean Linux, Mac (Apple silicon) and Windows (x64) machine and must answer the demo question. Intel Mac: the packages it needs are checked, but not a run.
+- **Not yet verified:** the install windows of Claude Desktop, Cursor and VS Code, Gemini CLI, Windows on ARM, and live HubSpot/Salesforce accounts. Connector tests use recorded responses. If you try one, tell us in an issue.
 
 ## Licence
 

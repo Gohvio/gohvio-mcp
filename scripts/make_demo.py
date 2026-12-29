@@ -74,8 +74,8 @@ def main() -> None:
     write(OUT / "salesforce_opportunities.csv", so)
     # The same files, shipped in the package for one-click installs (--create-home).
     SAMPLE.mkdir(exist_ok=True)
-    for f in OUT.glob("*.csv"):
-        (SAMPLE / f"demo_{f.name}").write_bytes(f.read_bytes())
+    for name in ("hubspot_companies", "salesforce_accounts", "hubspot_deals", "salesforce_opportunities"):
+        (SAMPLE / f"demo_{name}.csv").write_bytes((OUT / f"{name}.csv").read_bytes())
     print(f"wrote demo data to {OUT}")
 
 

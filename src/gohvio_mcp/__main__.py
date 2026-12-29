@@ -70,7 +70,8 @@ def main(argv: list[str] | None = None) -> int:
     except InstanceError as e:
         print(f"{e.message} {e.next_step}", file=sys.stderr)
         return 1
-    loose = [] if owner_auth else loose_permissions(home.expanduser().resolve())  # a server is one user
+    # A server is one user, and Windows does not use these permission bits.
+    loose = [] if owner_auth or os.name == "nt" else loose_permissions(home.expanduser().resolve())
     if loose:
         print("Warning: other users on this machine can read parts of this installation, e.g. "
               f"{loose[0]}. Run: chmod -R go-rwx '{home}'", file=sys.stderr)

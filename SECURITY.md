@@ -18,7 +18,7 @@ Report a vulnerability privately through the repository's GitHub "Report a vulne
 | **Resource exhaustion** | A 5-million-row pull | Pulls over 10,000 records are refused, never cut short. Per-request timeout is 30 s and per-tool timeout 120 s. Input lists are capped by schema | — |
 | **Invented numbers** | A gap explained with figures not in the data | Every number is computed by code from source records. Missing definitions return `needs_clarification`, and unreadable values are counted and reported | Your AI client could still misstate a result. Check the structured fields |
 | **Paging links to other hosts** | A malicious API response sends the token elsewhere | Absolute URLs to any host other than the configured one are refused before sending | — |
-| **Supply chain** | A compromised dependency | Every dependency has an upper bound in `pyproject.toml`. The engine is mirrored from a pinned commit with hashes (`CORE_SOURCE.lock`), and `test_core_mirror` fails on edits | Pin and review upgrades; run `pip-audit` |
+| **Supply chain** | A compromised dependency | Every dependency has an upper bound in `pyproject.toml`. The engine is mirrored from a pinned commit with hashes (`CORE_SOURCE.lock`), and `test_core_mirror` fails on edits. The Claude Desktop installer uses the versions and hashes in `uv.lock`. The Cursor and VS Code links install a fixed Gohvio MCP release, but its dependencies are the newest versions within our bounds at install time | Pin and review upgrades; run `pip-audit` |
 
 ## Controls summary
 
