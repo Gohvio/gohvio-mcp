@@ -12,9 +12,6 @@ resolution-markers = [
     "python_full_version < '3.11' and (platform_machine != 'x86_64' or sys_platform != 'darwin')",
 ]
 
-[manifest]
-constraints = [{ name = "cryptography", marker = "platform_machine == 'x86_64' and sys_platform == 'darwin'", specifier = "<49" }]
-
 [[package]]
 name = "annotated-types"
 version = "0.8.0"
@@ -448,6 +445,7 @@ name = "gohvio-mcp"
 version = "0.2.3"
 source = { editable = "." }
 dependencies = [
+    { name = "cryptography", version = "48.0.1", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine == 'x86_64' and sys_platform == 'darwin'" },
     { name = "httpx" },
     { name = "keyring" },
     { name = "mcp", version = "2.3.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
@@ -470,6 +468,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cryptography", marker = "platform_machine == 'x86_64' and sys_platform == 'darwin'", specifier = "<49" },
     { name = "httpx", specifier = ">=0.27,<1" },
     { name = "keyring", specifier = ">=25,<26" },
     { name = "mcp", specifier = ">=2.3,<3" },
@@ -2101,7 +2100,6 @@ name = "secretstorage"
 version = "3.5.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "cryptography", version = "48.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_version < '0'" },
     { name = "cryptography", version = "51.0.1", source = { registry = "https://pypi.org/simple" } },
     { name = "jeepney" },
 ]

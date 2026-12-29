@@ -24,10 +24,8 @@ if command -v npx >/dev/null 2>&1; then
   "$PY" -m zipfile -e dist/gohvio-mcp.mcpb "$tmp/mcpb"
   npx -y @anthropic-ai/mcpb@2.1.2 validate "$tmp/mcpb/manifest.json"
 fi
-"$PY" scripts/smoke_install.py dist/gohvio-mcp.mcpb > "$tmp/mcpb.log" 2>&1 & a=$!
-"$PY" scripts/smoke_install.py dist/gohvio_mcp-*.whl > "$tmp/wheel.log" 2>&1 & b=$!
+# One after the other: the first answer is timed, and a second install beside it would slow it.
 fail=0
-wait "$a" || fail=1
-wait "$b" || fail=1
-cat "$tmp/mcpb.log" "$tmp/wheel.log"
+"$PY" scripts/smoke_install.py dist/gohvio-mcp.mcpb || fail=1
+"$PY" scripts/smoke_install.py dist/gohvio_mcp-*.whl || fail=1
 exit "$fail"
