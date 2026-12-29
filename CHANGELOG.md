@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.3 (not yet tagged)
+
+**Install in one click.** Nothing changes for existing installations.
+
+- Claude Desktop (Mac, Windows): download `gohvio-mcp.mcpb` from the latest release, open it, click Install. Claude Desktop sets up Python itself.
+- Cursor and VS Code: install links in the README. They need `uv` on the computer.
+- `--create-home`: on first start, creates the `--home` installation if there is none, with demo files named `demo_*.csv` in `data/` and no approved definitions. An existing installation is never changed, and a folder with other files in it is refused.
+- `uv.lock` pins every package, with hashes, for the Claude Desktop install.
+- Pushing a `v*` tag builds both installers, tests them on a clean setup and publishes the GitHub release.
+
 ## 0.2.1 (not yet tagged)
 
 **Online sign-in is harder to misuse** (Hulk's review, 15 Dec 2026). Local (stdio) use is unchanged.

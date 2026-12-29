@@ -1,0 +1,22 @@
+{
+  "manifest_version": "0.4",
+  "name": "gohvio-mcp",
+  "display_name": "Gohvio MCP",
+  "version": "0.0.0",
+  "description": "Find where HubSpot, Salesforce and your spreadsheets disagree. Reads and proposes only: it never changes your CRM.",
+  "long_description": "Gohvio MCP runs on your computer. On first start it creates a gohvio-home folder in your home folder, with demo files to try. Put your own CSV or Excel exports in gohvio-home/data. Gohvio never receives your data; results go to Claude, the app you are using.",
+  "author": { "name": "Gohvio", "url": "https://gohvio.io" },
+  "repository": { "type": "git", "url": "https://github.com/Gohvio/gohvio-mcp" },
+  "documentation": "https://github.com/Gohvio/gohvio-mcp#readme",
+  "support": "https://github.com/Gohvio/gohvio-mcp/issues",
+  "license": "Apache-2.0",
+  "server": {
+    "type": "uv",
+    "entry_point": "src/gohvio_mcp/__main__.py",
+    "mcp_config": {
+      "command": "uv",
+      "args": ["run", "--directory", "${__dirname}", "gohvio-mcp", "--home", "${HOME}/gohvio-home", "--create-home"]
+    }
+  },
+  "compatibility": { "platforms": ["darwin", "win32"] }
+}

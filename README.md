@@ -67,7 +67,29 @@ There are also resources (your definitions, guardrails and playbooks, plus Gohvi
 - Finance vs Sales metrics
 - workflow design
 
-## Install and use it on your own data
+## Install in one click
+
+No terminal and no Python needed for Claude Desktop.
+
+| Your app | Click |
+|---|---|
+| **Claude Desktop** (Mac, Windows) | **[Download for Claude Desktop](https://github.com/Gohvio/gohvio-mcp/releases/latest/download/gohvio-mcp.mcpb)**, open the file, click **Install** |
+| **Cursor** | **[Add to Cursor](https://cursor.com/install-mcp?name=gohvio-mcp&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyItLXB5dGhvbiIsIjMuMTMiLCItLWZyb20iLCJodHRwczovL2dpdGh1Yi5jb20vR29odmlvL2dvaHZpby1tY3AvcmVsZWFzZXMvZG93bmxvYWQvdjAuMi4zL2dvaHZpb19tY3AtMC4yLjMtcHkzLW5vbmUtYW55LndobCIsImdvaHZpby1tY3AiLCItLWhvbWUiLCJ%2BL2dvaHZpby1ob21lIiwiLS1jcmVhdGUtaG9tZSJdfQ%3D%3D)**, then confirm |
+| **VS Code** (GitHub Copilot) | **[Add to VS Code](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522gohvio-mcp%2522%252C%2522command%2522%253A%2522uvx%2522%252C%2522args%2522%253A%255B%2522--python%2522%252C%25223.13%2522%252C%2522--from%2522%252C%2522https%253A%252F%252Fgithub.com%252FGohvio%252Fgohvio-mcp%252Freleases%252Fdownload%252Fv0.2.3%252Fgohvio_mcp-0.2.3-py3-none-any.whl%2522%252C%2522gohvio-mcp%2522%252C%2522--home%2522%252C%2522~%252Fgohvio-home%2522%252C%2522--create-home%2522%255D%257D)**, then confirm |
+
+Cursor and VS Code start Gohvio MCP with a free tool called `uv`. If you don't have it, [install uv](https://docs.astral.sh/uv/getting-started/installation/) once first, then reopen the app. The first start downloads what Gohvio MCP needs, so give it a minute.
+
+Then ask:
+
+> *"Using gohvio-mcp, compare demo_hubspot_companies.csv with demo_salesforce_accounts.csv. What disagrees?"*
+
+You should see 40 matched, 6 only in HubSpot and 4 only in Salesforce. That is made-up demo data.
+
+**Use your own data:** the first start creates a `gohvio-home` folder in your home folder. Put your CSV or Excel exports in `gohvio-home/data` and ask about them by name. Your definitions go in `gohvio-home/business` (step 4 below). If you already have a `gohvio-home` installation, it is used as it is.
+
+ChatGPT and other web apps need an online server: see [Run Gohvio MCP online](#run-gohvio-mcp-online-for-chatgpt-and-other-web-apps).
+
+## Install and use it on your own data (step by step)
 
 Gohvio MCP runs on your computer. Your CRM exports and credentials stay there: Gohvio never receives them. Gohvio MCP's results, including contact names and emails from your records, go to the AI app you connect and its model provider (see [Where your data goes](#where-your-data-goes)). It works with AI apps that can start a local MCP server (step 5). It takes about 10 minutes.
 

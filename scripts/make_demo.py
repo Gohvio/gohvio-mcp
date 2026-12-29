@@ -10,6 +10,7 @@ import csv
 from pathlib import Path
 
 OUT = Path(__file__).resolve().parent.parent / "demo" / "data"
+SAMPLE = Path(__file__).resolve().parent.parent / "src/gohvio_mcp/sample"
 INDUSTRIES = ["Software", "Manufacturing", "Healthcare", "Retail", "Financial Services"]
 OWNERS = ["ana@seller.example", "ben@seller.example", "cy@seller.example"]
 
@@ -71,6 +72,10 @@ def main() -> None:
         hd.append(hrow); so.append(srow)
     write(OUT / "hubspot_deals.csv", hd)
     write(OUT / "salesforce_opportunities.csv", so)
+    # The same files, shipped in the package for one-click installs (--create-home).
+    SAMPLE.mkdir(exist_ok=True)
+    for f in OUT.glob("*.csv"):
+        (SAMPLE / f"demo_{f.name}").write_bytes(f.read_bytes())
     print(f"wrote demo data to {OUT}")
 
 

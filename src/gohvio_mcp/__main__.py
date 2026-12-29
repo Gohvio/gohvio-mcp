@@ -2,6 +2,7 @@
 
     gohvio-mcp init --home ~/gohvio-acme --id acme --name "Acme Inc"
     gohvio-mcp --home ~/gohvio-acme            # stdio server for any MCP client
+    gohvio-mcp --home ~/gohvio-home --create-home   # same, and make the folder on first start
     gohvio-mcp --home ~/gohvio-acme --http     # online, for one owner (needs GOHVIO_MCP_OWNER_KEY)
 """
 from __future__ import annotations
@@ -22,6 +23,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="this business's installation folder (or set GOHVIO_HOME)")
     ap.add_argument("--id", help="init: installation id, e.g. acme")
     ap.add_argument("--name", default="", help="init: business name")
+    ap.add_argument("--create-home", action="store_true",
+                    help="serve: if --home does not exist yet, create it with demo files (one-click installs)")
     ap.add_argument("--http", action="store_true", default=setting("HTTP") == "1",
                     help="serve online (streamable HTTP) for one owner; needs GOHVIO_MCP_OWNER_KEY")
     ap.add_argument("--host", default=setting("HOST", default="127.0.0.1"),
@@ -44,7 +47,13 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print(f"Created installation at {path}. Edit business/definitions.yaml and sources.yaml.", file=sys.stderr)
         return 0
-    from gohvio_rules.instance import InstanceError, loose_permissions
+    from gohvio_rules.instance import InstanceError, ensure_home, loose_permissions
+    if args.create_home:
+        try:
+            ensure_home(home)
+        except (InstanceError, OSError) as e:
+            print(f"{getattr(e, 'message', e)} {getattr(e, 'next_step', '')}", file=sys.stderr)
+            return 1
     from gohvio_mcp.server import build
     owner_auth = None
     if args.http:
