@@ -9,6 +9,33 @@ This repo follows the same process as Gohvio's other repos (Emily, 3 Dec 2026).
 5. **Nick merges** through the merge gate: green checks, a formal reviewer approval and the dr-strange status on the exact head. Hand every PR to Nick when you open it.
 6. **Three failed rounds on the same finding means stop**, and Nick takes it to Emily as one question.
 
+## Feature delivery: progress is perfection
+
+Ship the smallest useful, verified increment. Security, privacy, data trust and working functionality are release requirements, not a reason to pursue unlimited polish.
+
+### Brainstorm, agree, build
+- For feature brainstorming, identify the user problem, the smallest useful release, acceptance criteria, what is out of scope, and the risk/release boundary. Hulk, Dr Strange and Prof Xavier identify material risks and test requirements early, in parallel where independent.
+- When the maintainer approves the scope or explicitly asks to implement it, proceed without repeated approval for routine, reversible work within that scope. Brainstorming alone does not authorize production changes, new permissions or wider access.
+- Name the builder and accountable release owner (Nick). Keep the builder independent of the reviewer; a builder must never certify their own work.
+
+### Evidence-based ship decision
+- Before release, independently verify security and privacy (Hulk: authorization, secrets, least privilege, data exposure and isolation, untrusted inputs, no source-system writes); correctness and user journey (Dr Strange: acceptance criteria, negative paths, regressions and pstack evidence); and code/data trust (Prof Xavier: deterministic logic, evidence lineage, definitions and honest handling of missing data). Every material finding needs a reproduction or a specific reason and evidence.
+- Hard blockers: an actual or unresolved material security/privacy risk, unauthorized access/writeback, incorrect or misleading customer-facing results, failed acceptance criteria or essential regression, missing required evidence/review, or an unsafe release/rollback boundary. Unknown material risk is not a pass. All existing required tests, security checks, exact-head independent approvals and merge gates above remain mandatory.
+- Non-blocking improvements: cosmetic polish, optional UX improvements, refactors, nonessential edge cases and new scope that do not compromise the approved acceptance criteria or hard gates. Log each with an owner, impact, evidence and next step; do not hold a safe release for these items.
+- Re-review changed areas and any affected regression/safety coverage after a fix; retain evidence for unchanged scope only where valid for the current head. Required exact-head verification cannot be skipped.
+- If a finding remains unresolved after three failed rounds, stop and have Nick present one maintainer decision: fix now, narrow the release safely (e.g., keep the risky path disabled), or defer the feature. No bypass or silent downgrade of a hard blocker. If a gate is unavailable or misconfigured, report it as a blocker, name its owner and resolve it; do not pretend a pass exists.
+- Nick merges when all hard gates pass. Distinguish merged code from a tagged release or deployed version; verify the target environment before declaring shipped. Start with a controlled rollout or synthetic pilot when appropriate, smoke-test the released feature, monitor, and iterate or roll back if a material defect appears. Never expose real customer data to an unverified path.
+
+### Keep the maintainer oriented
+Maintain one live feature record (issue/PR or feature map), updated rather than scattered across agent chats:
+- Original user problem, one-sentence expected outcome, owner and scope.
+- Current stage: brainstorm / approved / building / verifying / blocked / ready / merged / deployed / iterating.
+- What changed since the last update, why each fix was needed, exact-head evidence links and independent reviewer verdicts.
+- Remaining hard blockers (owner and next action), separated from non-blocking follow-ups (owner, priority and next step).
+- Release/version/commit, post-release smoke-test evidence, known limitations, and next iteration.
+
+Give the maintainer a short decision-oriented update when a blocker needs intervention or a release is ready: what it fixes, what's working, what is blocking shipment, what's deferred and what happens next. Measure verified releases and time from approved scope to release, not agent runs or number of reviews.
+
 ## Rules for this codebase
 
 - `src/gohvio_core/` is a byte-for-byte mirror of Gohvio's private engine. Never edit it here: change the private repo first, then run `scripts/sync_core.py`.
