@@ -1,10 +1,11 @@
 [build-system]
-requires = ["setuptools>=77"]
+# Exact: the Claude Desktop install builds on the customer's computer, and uv.lock does not cover this.
+requires = ["setuptools==84.2.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "gohvio-mcp"
-version = "0.2.1"
+version = "0.2.3"
 description = "Open-source, client-agnostic MCP server: Gohvio's business context, deterministic checks and investigation method for your own CRM data."
 readme = "README.md"
 # SPDX license expression (PEP 639). Current setuptools rejects a
@@ -23,6 +24,9 @@ dependencies = [
   "openpyxl>=3.1.2,<4",
   "httpx>=0.27,<1",
   "keyring>=25,<26",
+  # Used by mcp, not by us. No ready-made Intel Mac package since 49: without this, Intel Macs need
+  # a compiler. Here and not in [tool.uv], so the Cursor and VS Code installs get it too. SECURITY.md.
+  "cryptography<49; sys_platform == 'darwin' and platform_machine == 'x86_64'",
 ]
 
 [project.optional-dependencies]
@@ -37,7 +41,7 @@ gohvio-lumi-mcp = "gohvio_mcp.__main__:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-"*" = ["*.yaml", "*.md"]
+"*" = ["*.yaml", "*.md", "*.csv"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

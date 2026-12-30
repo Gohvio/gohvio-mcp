@@ -10,9 +10,13 @@ no shared credential store. The home is created owner-only (0700).
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import re
+import shutil
+import tempfile
 import time
+from importlib import resources
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Literal, Optional, Tuple
 
@@ -243,6 +247,56 @@ def init_home(home: Path, instance_id: str, business_name: str = "") -> Path:
     _write_private(home / "business" / "definitions.yaml", "version: 1\nterms: []\n")
     _write_private(home / "business" / "guardrails.yaml", "version: 1\nrules: []\n")
     return home
+
+
+# Files Finder and Explorer leave in a folder that looks empty.
+OS_CLUTTER = (".DS_Store", "desktop.ini", "Thumbs.db")
+
+
+def ensure_home(home: Path) -> Path:
+    """First start of a one-click install: create the installation if there is none.
+
+    An existing installation is never touched. A new one gets Gohvio's demo exports in
+    data/ (made-up records, names starting with demo_) and no approved definitions. It is
+    built beside its final place and renamed, so two apps starting at once, or a start that
+    is cut short, never leave half an installation behind.
+    """
+    home = home.expanduser().resolve()
+    marker = home / "instance.yaml"
+    if marker.exists():
+        return home
+    if _own_files(home) and not marker.exists():  # asked again: another app may have just finished
+        raise InstanceError(f"{home} already has files in it, but no Gohvio MCP installation.",
+                            "Rename or move that folder, then restart your AI app. Gohvio MCP will create a new one.")
+    home.parent.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix=f".{home.name}-", dir=home.parent))
+    try:
+        init_home(tmp, "my-business")
+        for f in sorted(resources.files("gohvio_mcp").joinpath("sample").iterdir(), key=lambda f: f.name):
+            if f.name.endswith(".csv"):
+                (tmp / "data" / f.name).write_bytes(f.read_bytes())  # as shipped, line endings too
+                os.chmod(tmp / "data" / f.name, 0o600)
+        try:
+            # An empty folder goes first: Windows cannot rename onto it.
+            for name in OS_CLUTTER:
+                if not marker.exists():
+                    (home / name).unlink(missing_ok=True)
+            with contextlib.suppress(FileNotFoundError):  # none there, or another app removed it
+                home.rmdir()
+            tmp.rename(home)
+        except OSError:
+            if not marker.exists():  # not another app that got there first
+                raise
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return home
+
+
+def _own_files(folder: Path) -> bool:
+    try:
+        return any(p.name not in OS_CLUTTER for p in folder.iterdir())
+    except FileNotFoundError:
+        return False
 
 
 def loose_permissions(home: Path) -> List[str]:

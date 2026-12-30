@@ -21,6 +21,7 @@ env:
 jobs:
   checks:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -71,7 +72,7 @@ jobs:
           .venv/bin/python scripts/make_demo.py
 
       - name: Demo data is exactly what the generator writes
-        run: git diff --exit-code -- demo/data
+        run: git diff --exit-code -- demo/data src/gohvio_mcp/sample
 
       - name: Tests (pytest)
         run: .venv/bin/python -m pytest -q -p no:warnings
@@ -90,6 +91,37 @@ jobs:
 
       - name: Second MCP client (MCP Inspector CLI)
         run: scripts/check_inspector.sh "$RUNNER_TEMP/inspector"
+
+      # The one-click installs, as a new customer gets them: empty home folder, empty
+      # cache, this machine's Python ignored. In this job because the ruleset requires it.
+      - name: One-click installs work on a clean setup (Linux)
+        run: |
+          python -m pip install -q uv==0.13.10
+          uv lock --check
+          bash scripts/check_installers.sh
+          bash scripts/check_wheels.sh
+
+  # Same proof on the systems customers use. Claude Desktop uses the uv on the computer, or
+  # downloads its own: 0.9.7 or 0.13.10 as of its version 20.3155.2, so the .mcpb is run with both.
+  one-click:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: One-click installs work on a clean setup
+        shell: bash
+        run: |
+          python -m pip install -q uv==0.13.10
+          bash scripts/check_installers.sh
+          python -m pip install -q uv==0.9.7
+          python scripts/smoke_install.py dist/gohvio-mcp.mcpb
 
   # Homebrew's newest supported Python. The upper bound in pyproject.toml is
   # <3.15, so this is the newest version a README install can pick.
